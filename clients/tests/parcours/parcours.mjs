@@ -283,6 +283,12 @@ async function parcours(navigateur, d) {
   await etape(navigateur, 'Courriers : « Gérer les modèles » ouvre la bibliothèque, fermée par Échap', async () => {
     await ouvrirFenetre('Gérer les modèles')
     await navigateur.evaluer(`(() => { if (!document.querySelector('[role=dialog]').innerText.includes('Importer un modèle Word')) throw new Error('import absent') })()`)
+    // Statut de chaque modèle (provisoire ou validé), sans rien importer ni valider : les modèles sont communs au cabinet.
+    await navigateur.evaluer(`(() => {
+      const tuiles = [...document.querySelectorAll('[role=dialog] .grid button')].map((b) => b.innerText.replace(/\\s+/g, ' ').trim());
+      if (tuiles.length !== 5) throw new Error(tuiles.length + ' tuile(s) de modèle');
+      const sans = tuiles.filter((t) => !/v\\d+ · (provisoire|validé)|À importer/.test(t));
+      if (sans.length) throw new Error('statut absent : ' + sans.join(' | ')) })()`)
     await navigateur.evaluer(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await verifierFermee()
   }, { url: /step=courriers/, texte: 'Gérer les modèles', barre: true })

@@ -7,7 +7,7 @@
 // attente du choix des bibliothèques (PLAN §5). Aucun envoi réel : l'envoi est
 // enregistré dans Suivi des réponses. Le serveur reste juge des règles.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { lireCourriers, enregistrerCoordonnees, importerModele, urlFichierModele } from '@/api/courriers.api'
+import { lireCourriers, enregistrerCoordonnees, importerModele, validerModele, urlFichierModele } from '@/api/courriers.api'
 import { useNotyf } from '@/composables/useNotyf'
 import { formatDateHeureFr } from '@/utils/formatDate'
 import FenetreCentree from '@/components/FenetreCentree.vue'
@@ -23,6 +23,8 @@ const etape = ref(0)
 const etapesVues = ref(new Set([0]))
 const tiersChoisi = ref(null) // { type_tiers, numero } — aperçu
 const codeChoisi = ref('C1') // bibliothèque
+const commentaireValidation = ref('')
+const LONGUEUR_MIN = 15 // même seuil que circularisation_service.LONGUEUR_MIN_MOTIF
 // Fenêtre ouverte : 'modeles' | 'coordonnees' | 'generation' | null
 const fenetre = ref(null)
 const tiersEnSaisie = ref(null)
@@ -167,6 +169,7 @@ function ouvrirModeles(code) {
   codeChoisi.value = code || codeChoisi.value
   importCode.value = codeChoisi.value
   importFichier.value = null
+  commentaireValidation.value = ''
   fenetre.value = 'modeles'
 }
 
@@ -199,6 +202,19 @@ async function enregistrer() {
     etat.value = await enregistrerCoordonnees(props.missionId, tiersEnSaisie.value.type_tiers, tiersEnSaisie.value.numero, formulaire.value, utilisateurConnecte())
     fenetre.value = null
     notyf.trigger('Coordonnées enregistrées', 'success')
+  } catch (e) {
+    notyf.trigger(e.message, 'error')
+  } finally {
+    enCours.value = false
+  }
+}
+
+async function validerModeleActif() {
+  enCours.value = true
+  try {
+    etat.value = await validerModele(props.missionId, modeleBibliotheque.value.actif._id, commentaireValidation.value, utilisateurConnecte())
+    commentaireValidation.value = ''
+    notyf.trigger('Modèle validé', 'success')
   } catch (e) {
     notyf.trigger(e.message, 'error')
   } finally {
@@ -497,7 +513,7 @@ const champsReconnus = computed(() => Object.keys(etat.value?.champs_disponibles
                          m.code === codeChoisi ? 'border-2 border-blue-ycube bg-blue-ycube/10' : 'border border-gray-200 hover:bg-gray-50']"
                 @click="codeChoisi = m.code; importCode = m.code">
           <strong class="text-sm">{{ m.code }} · {{ m.libelle }}</strong>
-          <span class="text-xs text-gray-500">{{ m.actif ? `v${m.actif.version}` : 'À importer' }}</span>
+          <span class="text-xs text-gray-500">{{ m.actif ? `v${m.actif.version} · ${m.actif.statut === 'valide' ? 'validé' : 'provisoire'}` : 'À importer' }}</span>
         </button>
       </div>
       <div v-if="modeleBibliotheque" class="flex flex-col gap-1.5 text-sm">
@@ -518,6 +534,29 @@ const champsReconnus = computed(() => Object.keys(etat.value?.champs_disponibles
           <span v-if="modeleBibliotheque.actif.champs_inconnus.length" class="text-orange-700">
             Champ(s) que l'outil ne sait pas alimenter : {{ modeleBibliotheque.actif.champs_inconnus.join(', ') }}.
           </span>
+          <!-- Statut de la version active : provisoire (filigrane sur les documents) ou validé -->
+          <div v-if="modeleBibliotheque.actif.statut === 'valide'" class="flex flex-wrap items-center gap-2">
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-700">Validé</span>
+            <span class="text-gray-700">
+              par {{ modeleBibliotheque.actif.validation.par }} le {{ formatDateHeureFr(modeleBibliotheque.actif.validation.le) }}
+              · validation sans contrôle de rôle · « {{ modeleBibliotheque.actif.validation.commentaire }} »
+            </span>
+          </div>
+          <div v-else class="mt-2 border border-gray-200 rounded-xl px-4 py-3.5 flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-3 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">Provisoire</span>
+              <span class="text-gray-700">Les documents générés avec cette version portent le filigrane « Modèle provisoire, non validé » et ne peuvent pas servir à un envoi réel.</span>
+            </div>
+            <label class="flex flex-col gap-1.5 text-sm font-semibold">Commentaire de validation
+              <textarea v-model="commentaireValidation" rows="2" :placeholder="`Au moins ${LONGUEUR_MIN} caractères`"
+                        class="text-[15px] font-normal px-3 py-2.5 border border-gray-300 rounded-[10px] resize-y focus:outline-none focus:ring-2 focus:ring-blue-ycube"></textarea>
+            </label>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <span class="text-[13px] text-gray-500">Validation sans contrôle de rôle : aucun système de droits n'existe encore dans l'outil.</span>
+              <button type="button" :class="BOUTON_PRIMAIRE" :disabled="enCours || commentaireValidation.trim().length < LONGUEUR_MIN"
+                      @click="validerModeleActif">Valider le modèle</button>
+            </div>
+          </div>
         </template>
         <span v-else class="text-gray-500">Aucun modèle {{ modeleBibliotheque.code }} importé.</span>
       </div>

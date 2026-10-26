@@ -107,9 +107,20 @@ Voir `docs/PLAN_circularisation.md` (questions de spec, choix du sous-lot a). Sp
 - Collections `CirSelection` (population photographiée dedans, versions), `CirMemo` (versions figées), `CirJournal` (ajout seul, lu par le Journal d'audit). Rien n'est supprimé.
 - Circularisation **non bloquée par le verrou** et utilisable avant la validation IPE (bandeau + état IPE figé) — `TODO(décision)`.
 - Retenir/exclure un tiers, confirmation négative, décision sur le mémo : motif/commentaire ≥ 15 caractères et utilisateur identifié, **sans contrôle de rôle**.
-- Courriers (sous-lot b) : fichiers dans **GridFS** (`cir_fichiers`) ; coordonnées des tiers **saisies**, dans un **annuaire par client** (`CirCoordonnees`, versionné) ; modèles C1 à C5 **communs au cabinet** (`CirModele`, versionnés, champs `{{ champ }}`). **Aucune bibliothèque de génération Word/PDF installée** tant que ce n'est pas validé avec la personne qui gère le serveur.
+- Courriers (sous-lot b) : fichiers dans **GridFS** (`cir_fichiers`) ; coordonnées des tiers **saisies**, dans un **annuaire par client** (`CirCoordonnees`, versionné) ; modèles C1 à C5 **communs au cabinet** (`CirModele`, versionnés, champs `{{ champ }}`). Génération : voir « Décisions prises durant le développement (génération des documents) » ci-dessous.
 - Suivi des réponses (sous-lot c) : **aucun envoi automatique** (ni courriel ni courrier) tant qu'il n'y a ni authentification ni serveur d'envoi validé ; l'auditeur enregistre envois et relances (`CirEnvoi`), échéances figées à l'envoi depuis `CADENCE_RELANCES`. Écart = |solde comptable| − solde confirmé, sans tolérance (`TODO(spec)`).
 - Seuils de l'étape 5 affichés sous leurs noms V1 (`materiality`, `performance_materiality`, `trivial_misstatements`) : **ne pas les présenter comme SS/SP/TS** tant que CAC-SEUILS-01 n'établit pas la correspondance.
+
+## Décisions prises durant le développement (génération des documents)
+
+Voir `docs/PLAN_generation_documents.md` (plan validé le 26/10/2026, réponses Q1 à Q8).
+
+- Moteur commun `api/src/services/generation_documents_service.py` : **docxtpl** remplit le modèle Word, **LibreOffice sans interface** convertit en PDF **ce même fichier Word** ; fichiers dans **GridFS** (`cir_fichiers`), décrits dans `CirDocument` (mission, version, empreinte sha256, auteur, date, modèle et statut figés, valeurs fusionnées figées). Rien n'est supprimé ni écrasé.
+- Dépendances : `docxtpl`, `python-docx`, `lxml` dans `api/requirements.txt` (environnement réel : `api/virtualenv`, **Python 3.14**) ; LibreOffice installé hors pip, chemin dans `LIBREOFFICE_SOFFICE` sinon PATH ou emplacements standards ; absent → Word seul, PDF refusé avec la raison.
+- **Statut des modèles** : chaque version importée est **provisoire** (y compris les versions importées avant ce lot) ; « Valider le modèle » : commentaire ≥ 15 caractères, utilisateur identifié, **sans contrôle de rôle** (affiché à l'écran). Une nouvelle version repart provisoire.
+- **Document provisoire** (modèle non validé à la génération) : filigrane « Modèle provisoire, non validé » dans l'en-tête, mention en tête, suffixe `_PROVISOIRE` ; il le reste même si le modèle est validé ensuite (régénérer). **Ne doit jamais servir à un envoi réel.**
+- **Aucun envoi par l'outil** : aucun code d'envoi de courriel (test qui vérifie l'absence de `smtplib` / `email.mime` dans les services).
+- Valeurs provisoires : 60 s par conversion PDF, 50 documents par lot, génération à la suite dans la requête — `TODO(décision)` : le cahier des charges §5.4 vise 500 courriers en moins de 3 minutes.
 
 ## Fins de ligne
 

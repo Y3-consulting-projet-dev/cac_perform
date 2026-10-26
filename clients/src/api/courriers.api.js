@@ -49,4 +49,18 @@ export async function importerModele(missionId, code, fichier, utilisateurId) {
   }
 }
 
+// Validation de la version active d'un modèle : commentaire ≥ 15 caractères,
+// utilisateur identifié, sans contrôle de rôle (docs/PLAN_generation_documents.md, Q1).
+export async function validerModele(missionId, modeleId, commentaire, utilisateurId) {
+  try {
+    const { data } = await api.post(`${base(missionId)}/modeles/${modeleId}/validation`, {
+      commentaire, utilisateur_id: utilisateurId,
+    })
+    if (data?.success) return data.data
+    throw new Error(data?.error || 'Erreur lors de la validation du modèle')
+  } catch (error) {
+    throw new Error(messageErreur(error, 'Erreur lors de la validation du modèle'))
+  }
+}
+
 export const urlFichierModele = (missionId, modeleId) => `${BASE_URL}${base(missionId)}/modeles/${modeleId}/fichier`

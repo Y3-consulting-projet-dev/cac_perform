@@ -50,6 +50,16 @@ class CourriersResource:
         return _executer(action, 201)
 
     @staticmethod
+    def valider_modele(mission_id, modele_id):
+        def action():
+            corps = request.get_json(silent=True)
+            if not isinstance(corps, dict):
+                raise ValueError("Corps de la requête illisible : JSON UTF-8 attendu.")
+            return courriers_service.valider_modele(mission_id, modele_id, corps.get("commentaire"),
+                                                    corps.get("utilisateur_id"))
+        return _executer(action)
+
+    @staticmethod
     def telecharger_modele(mission_id, modele_id):
         try:
             fichier = courriers_service.lire_fichier_modele(modele_id)

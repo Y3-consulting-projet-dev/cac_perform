@@ -3,11 +3,12 @@ Circularisation, sous-lot b (docs/PLAN_circularisation.md), maquette
 4_Courriers : annuaire des coordonnées des tiers, bibliothèque de modèles
 Word versionnés, état des tiers retenus et valeurs de fusion.
 
-Sans nouvelle dépendance : les modèles sont rangés dans GridFS (pymongo) et
-leurs champs `{{ champ }}` (syntaxe docxtpl) sont lus dans le XML du .docx.
-La GÉNÉRATION des courriers (Word, PDF) et l'aperçu mis en page attendent la
-décision sur les bibliothèques (PLAN §5, question transverse 3). L'envoi est
-le sous-lot c.
+Les modèles sont rangés dans GridFS (pymongo) et leurs champs `{{ champ }}`
+(syntaxe docxtpl) sont lus dans le XML du .docx. Chaque version de modèle est
+« provisoire » à l'import, « validée » après une validation explicite
+(docs/PLAN_generation_documents.md, Q1) ; la génération (moteur commun
+generation_documents_service) est le lot 2 de ce plan. L'envoi reste manuel
+(sous-lot c).
 
 Collections : `CirCoordonnees` (annuaire par client, une version par
 modification), `CirModele` (versions de chaque modèle C1 à C5) ; actions au
@@ -62,6 +63,12 @@ TAILLE_MAX_MODELE = 10 * 1024 * 1024  # TODO(décision) : limite provisoire
 PARTIES_DOCX = re.compile(r"^word/(document|header\d*|footer\d*)\.xml$")
 CHAMP_FUSION = re.compile(r"\{\{\s*([A-Za-z_][\w.]*)\s*\}\}")
 COURRIEL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+# Statut d'une version de modèle (PLAN_generation_documents Q1). Une version
+# sans statut (importée avant ce lot, ex. C1 et C2) est provisoire. Validation
+# sans contrôle de rôle : TODO(décision) qui peut valider, faute d'authentification.
+STATUT_PROVISOIRE = "provisoire"
+STATUT_VALIDE = "valide"
 
 
 def _maintenant() -> str:
@@ -124,6 +131,10 @@ def paragraphes_du_modele(contenu: bytes) -> List[str]:
     return paragraphes
 
 
+def statut_modele(doc: Optional[Dict[str, Any]]) -> str:
+    return (doc or {}).get("statut") or STATUT_PROVISOIRE
+
+
 def resume_modele(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not doc:
         return None
@@ -132,6 +143,7 @@ def resume_modele(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "importe_par": doc["importe_par"], "importe_le": doc["importe_le"], "champs": doc["champs"],
         "paragraphes": doc.get("paragraphes") or [],
         "champs_inconnus": [c for c in doc["champs"] if c not in CHAMPS_DISPONIBLES],
+        "statut": statut_modele(doc), "validation": doc.get("validation"),
     }
 
 
@@ -301,11 +313,41 @@ def importer_modele(mission_id: str, code: str, nom_fichier: Optional[str], cont
         "code": code, "type_tiers": _MODELES[code]["type_tiers"], "version": version, "actif": True,
         "nom_fichier": nom_fichier, "fichier_id": fichier_id, "champs": champs, "paragraphes": paragraphes,
         "importe_par": utilisateur_id, "importe_le": _maintenant(), "mission_id": mission_id,
+        "statut": STATUT_PROVISOIRE, "validation": None,
     })
     inconnus = [c for c in champs if c not in CHAMPS_DISPONIBLES]
     _journaliser(mission_id, utilisateur_id, "Modèle importé",
                  f"{code} · {_MODELES[code]['libelle']} · {nom_fichier} · v{version} · {len(champs)} champ(s)"
                  + (f" dont inconnus : {', '.join(inconnus)}" if inconnus else ""), code=code)
+    return lire_courriers(mission_id)
+
+
+def valider_modele(mission_id: str, modele_id: str, commentaire: Optional[str],
+                   utilisateur_id: Optional[str]) -> Dict[str, Any]:
+    """
+    Valide la version active d'un modèle (PLAN_generation_documents Q1) :
+    commentaire d'au moins 15 caractères, utilisateur identifié, SANS contrôle
+    de rôle (TODO(décision)). Les documents déjà générés depuis cette version
+    restent provisoires : il faut les régénérer.
+    """
+    _mission(mission_id)
+    utilisateur_id = cir._exiger_utilisateur(utilisateur_id, "Validation du modèle")
+    commentaire = cir._exiger_motif(commentaire, "Le commentaire")
+    try:
+        doc = _db()[COLLECTION_MODELE].find_one({"_id": ObjectId(modele_id)})
+    except (InvalidId, TypeError):
+        doc = None
+    if not doc:
+        raise ValueError("Modèle introuvable.")
+    if not doc.get("actif"):
+        raise ValueError("Seule la version active d'un modèle peut être validée.")
+    if statut_modele(doc) == STATUT_VALIDE:
+        raise ValueError(f"Le modèle {doc['code']} v{doc['version']} est déjà validé.")
+    validation = {"par": utilisateur_id, "le": _maintenant(), "commentaire": commentaire, "controle_role": False}
+    _db()[COLLECTION_MODELE].update_one({"_id": doc["_id"]}, {"$set": {"statut": STATUT_VALIDE, "validation": validation}})
+    _journaliser(mission_id, utilisateur_id, "Modèle validé",
+                 f"{doc['code']} · {_MODELES[doc['code']]['libelle']} · v{doc['version']} · validation sans contrôle "
+                 f"de rôle · {commentaire}", code=doc["code"], modele_id=str(doc["_id"]))
     return lire_courriers(mission_id)
 
 

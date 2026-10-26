@@ -312,6 +312,11 @@ def register_routes(app):
         """POST /api/v1/missions/<id>/courriers/modeles - Nouvelle version d'un modèle Word"""
         return CourriersResource.importer_modele(mission_id)
 
+    @mission_bp.route('/<mission_id>/courriers/modeles/<modele_id>/validation', methods=['POST'])
+    def valider_modele_cir(mission_id, modele_id):
+        """POST /api/v1/missions/<id>/courriers/modeles/<modele_id>/validation - Valide la version active d'un modèle (sans contrôle de rôle)"""
+        return CourriersResource.valider_modele(mission_id, modele_id)
+
     @mission_bp.route('/<mission_id>/courriers/modeles/<modele_id>/fichier', methods=['GET'])
     def telecharger_modele_cir(mission_id, modele_id):
         """GET /api/v1/missions/<id>/courriers/modeles/<modele_id>/fichier - Fichier Word d'une version de modèle"""

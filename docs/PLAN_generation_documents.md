@@ -1,6 +1,37 @@
 # Plan — génération des documents (circularisation, sous-lot b, suite)
 
-Statut : **plan à valider, aucun code écrit** (26/10/2026).
+Statut : **plan validé le 26/10/2026**. Lot 1 en cours.
+
+### Réponses aux questions du §7 (26/10/2026)
+
+- **Q1** : bouton « Valider le modèle », commentaire ≥ 15 caractères ; l'écran
+  indique « validation sans contrôle de rôle ». C1 et C2 repartent provisoires.
+- **Q2** : le mémo de sélection doit être **validé** avant la génération des
+  courriers.
+- **Q3** : modèle du mémo **fourni par l'outil**, marqué provisoire jusqu'à
+  approbation par la direction.
+- **Q4** : ne pas refuser ces modèles. Cahier des charges §4.3 : la **date du
+  courrier** vient du système (date de génération) ; la **référence de
+  mission**, la **date de clôture**, l'**adresse de retour** et le
+  **signataire** viennent des paramètres de la mission (nouvelle section
+  « Paramètres de circularisation », modifiables et tracés). Génération
+  refusée tant qu'un champ utilisé par le modèle est vide, avec la liste des
+  champs manquants. → lot 2.
+- **Q5** : un seul fichier avec une colonne « type de tiers ». Colonnes : type,
+  compte, raison sociale, adresse, boîte postale, ville, pays, courriel, nom et
+  fonction du contact, téléphone. Modèle Excel vide téléchargeable depuis
+  l'écran. → lot 4.
+- **Q6** : tiers hors population acceptés dans l'annuaire et signalés.
+- **Q7** : envoi d'un courrier rédigé hors de l'outil toujours possible, avec un
+  **motif obligatoire** et la mention « courrier rédigé hors de l'outil ».
+- **Q8** : 60 s par conversion et 50 documents par lot pour l'instant ; le
+  cahier des charges §5.4 vise **500 courriers en moins de 3 minutes**.
+
+Environnement vérifié avant le lot 1 : l'API tourne dans `api/virtualenv`,
+**Python 3.14.4** (le 3.12 du récap V1 est `cac_env`, un environnement Linux
+d'une autre machine) ; lxml 6.1.3 existe compilé pour 3.14 (Windows) et 3.12
+(Linux manylinux). Installés avec accord : docxtpl 0.20.2, python-docx 1.2.0,
+lxml 6.1.3 ; LibreOffice par winget.
 
 Périmètre : génération des courriers de confirmation (unitaire et en lot, Word
 et PDF), téléchargement du mémo de sélection en Word et PDF avec le même
