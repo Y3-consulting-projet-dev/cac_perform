@@ -91,6 +91,28 @@ def remplir(modele: bytes, valeurs: Dict[str, Any]) -> bytes:
         raise ValueError(f"Le modèle Word n'a pas pu être rempli : {e}.")
     sortie = io.BytesIO()
     document.save(sortie)
+    return _remplir_cibles_de_liens(sortie.getvalue(), valeurs)
+
+
+def _remplir_cibles_de_liens(docx: bytes, valeurs: Dict[str, Any]) -> bytes:
+    """
+    Cibles des liens (`word/_rels/*.rels`, ex. « mailto:{{ chef_mission_email }} ») :
+    docxtpl ne remplit que le texte du document ; les cibles sont remplies ici
+    avec les mêmes valeurs, pour qu'un lien pointe vers l'adresse affichée.
+    """
+    import zipfile
+    from jinja2 import Environment
+    environnement = Environment(autoescape=True)
+    entree = zipfile.ZipFile(io.BytesIO(docx))
+    if not any("{{" in entree.read(n).decode("utf-8", "replace") for n in entree.namelist() if n.endswith(".rels")):
+        return docx
+    sortie = io.BytesIO()
+    with entree, zipfile.ZipFile(sortie, "w", zipfile.ZIP_DEFLATED) as z:
+        for info in entree.infolist():
+            contenu = entree.read(info.filename)
+            if info.filename.endswith(".rels") and b"{{" in contenu:
+                contenu = environnement.from_string(contenu.decode("utf-8")).render(valeurs).encode("utf-8")
+            z.writestr(info, contenu)
     return sortie.getvalue()
 
 
