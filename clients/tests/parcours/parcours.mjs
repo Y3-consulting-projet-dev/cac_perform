@@ -184,6 +184,13 @@ async function parcours(navigateur, d) {
   // Panneau latéral d'un compte en écart (§2.4) : rapprochement lancé, « Commenter » sur 401.
   await etape(navigateur, 'Fiabilité IPE : « Lancer le rapprochement »', () => cliquer(navigateur, 'Lancer le rapprochement'),
     { url: /step=fiabilite_ipe/, texte: 'Balance auxiliaire fournisseurs · v1', barre: true })
+  // Grille de vérification, ligne CAC-044 : écart de 150 000 FCFA (au-delà de 1 000 FCFA) -> IPE non fiable.
+  await etape(navigateur, 'Fiabilité IPE : écart au-delà de la tolérance signalé (CAC-044)', () => navigateur.evaluer(`(() => {
+      if (!/Écart au-delà de la tolérance de 1\\s?000 FCFA/.test(document.body.innerText)) throw new Error('tolérance de 1 000 FCFA non affichée');
+    })()`),
+    { url: /step=fiabilite_ipe/, texte: 'Grille de vérification, ligne CAC-044', barre: true })
+  await etape(navigateur, 'Fiabilité IPE : comptes rapprochés affichés (CAC-042)', async () => {},
+    { url: /step=fiabilite_ipe/, texte: 'IPE-2 · Fournisseurs (401, 402, 408)', barre: true })
   await etape(navigateur, 'Fiabilité IPE : « Commenter » ouvre le panneau du compte 401000', () => navigateur.evaluer(`(() => {
       const tr = [...document.querySelectorAll('tr')].find((t) => t.querySelector('td')?.textContent.trim() === '401000');
       if (!tr) throw new Error('ligne 401000 introuvable'); tr.querySelector('button').click() })()`),
@@ -223,12 +230,26 @@ async function parcours(navigateur, d) {
       if (actifs.length) throw new Error('bouton actif : ' + actifs[0].textContent.trim());
     })()`),
     { url: /step=parametres/, texte: "Modification réservée aux administrateurs, disponible avec l'authentification", barre: true })
+  await etape(navigateur, 'Paramètres : règles de la grille de vérification citées (CAC-042, CAC-044, CAC-116)', () => navigateur.evaluer(`(() => {
+      const texte = document.body.innerText;
+      const manquantes = ['CAC-042', 'CAC-044', 'CAC-116'].filter((l) => !texte.includes('Grille de vérification, ligne ' + l));
+      if (manquantes.length) throw new Error('source absente : ' + manquantes.join(', '));
+      const valeurs = [...document.querySelectorAll('input')].map((i) => i.value.replace(/\\s/g, ' '));
+      for (const v of ['411, 412, 418', '401, 402, 408', '1 000', 'Positive uniquement'])
+        if (!valeurs.includes(v)) throw new Error('valeur absente : ' + v);
+    })()`),
+    { url: /step=parametres/, texte: 'Grille de vérification', barre: true })
   // Circularisation, sous-lot a (docs/PLAN_circularisation.md) : population, tiers retenu avec motif, mémo soumis.
   await etape(navigateur, 'Barre latérale : Sélection des tiers', () => cliquer(navigateur, 'Sélection des tiers'),
     { url: /step=selection_tiers/, texte: 'Sélection des tiers à circulariser', barre: true })
   await etape(navigateur, 'Sélection des tiers : « Lancer la sélection » (fournisseurs)',
     () => cliquer(navigateur, 'Lancer la sélection'),
     { url: /step=selection_tiers/, texte: 'FOURNISSEUR TEST', barre: true })
+  await etape(navigateur, 'Sélection des tiers : forme positive uniquement, aucun choix « négative » (CAC-116)', () => navigateur.evaluer(`(() => {
+      if (document.querySelector('input[type=radio][name=mode]')) throw new Error('choix du mode encore proposé');
+      if (document.body.innerText.includes('Négative · décision du Manager')) throw new Error('mode négatif encore affiché');
+    })()`),
+    { url: /step=selection_tiers/, texte: 'Positive uniquement', barre: true })
   await etape(navigateur, 'Sélection des tiers : retenir 4011TEST avec un motif', async () => {
     await navigateur.evaluer(`document.querySelector('[aria-label="Retenir 4011TEST"]').click()`)
     await attendre(400)

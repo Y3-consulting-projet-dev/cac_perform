@@ -123,13 +123,39 @@ def test_decision_avec_motif_obligatoire_et_tracee(base):
     assert len(base["db"]["CirSelection"].docs[0]["decisions"]) == 2
 
 
-def test_mode_negatif_exige_un_motif(base):
+def test_cac_116_mode_negatif_refuse_explicitement(base):
     cir.constituer_population(base["mission_id"], "fournisseurs", "Auditeur Test")
-    with pytest.raises(ValueError, match="confirmation négative"):
-        cir.definir_mode(base["mission_id"], "fournisseurs", "negatif", None, "Manager Test")
-    etat = cir.definir_mode(base["mission_id"], "fournisseurs", "negatif", "Population nombreuse de faibles soldes", "Manager Test")
-    assert etat["selection"]["mode"]["valeur"] == "negatif"
-    assert etat["selection"]["mode"]["utilisateur_id"] == "Manager Test"
+    for motif in (None, "Population nombreuse de faibles soldes"):
+        with pytest.raises(ValueError, match="Grille de vérification, ligne CAC-116"):
+            cir.definir_mode(base["mission_id"], "fournisseurs", "negatif", motif, "Manager Test")
+    selection = base["db"]["CirSelection"].docs[0]
+    assert selection["mode"]["valeur"] == "positif"
+    assert cir.MODES == ("positif",)
+
+
+def test_cac_116_schema_laisse_passer_negatif_pour_le_refus_explicite():
+    from src.schemas.circularisation_schemas import ModeSchema
+    assert ModeSchema().load({"mode": "negatif"})["mode"] == "negatif"
+    from marshmallow import ValidationError
+    with pytest.raises(ValidationError):
+        ModeSchema().load({"mode": "autre"})
+
+
+def test_cac_116_selection_historique_en_negatif_conservee_et_retablie_en_positif(base):
+    """Une sélection enregistrée en négatif avant la règle n'est ni modifiée ni supprimée à la lecture ;
+    le mémo ne peut pas être soumis tant que la forme positive n'est pas rétablie."""
+    cir.constituer_population(base["mission_id"], "fournisseurs", "Auditeur Test")
+    selection = base["db"]["CirSelection"].docs[0]
+    ancien = {"valeur": "negatif", "motif": "Décision antérieure à la grille", "utilisateur_id": "Manager Test",
+              "horodatage": "2026-11-01T10:00:00+00:00"}
+    selection["mode"] = dict(ancien)
+    assert cir.etat_type(base["mission_id"], "fournisseurs")["selection"]["mode"] == ancien
+    with pytest.raises(ValueError, match="Rétablissez la confirmation positive"):
+        cir.soumettre_memo(base["mission_id"], "fournisseurs", "Auditeur Test")
+    etat = cir.definir_mode(base["mission_id"], "fournisseurs", "positif", None, "Manager Test")
+    assert etat["selection"]["mode"]["valeur"] == "positif"
+    journal = [e for e in base["db"]["CirJournal"].docs if e.get("action") == "Mode de confirmation modifié"]
+    assert journal and "CAC-116" in journal[-1]["detail"]
 
 
 def test_circuit_du_memo(base):

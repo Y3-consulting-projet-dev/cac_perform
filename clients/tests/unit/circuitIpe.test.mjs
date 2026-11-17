@@ -47,8 +47,21 @@ test('rien ne bloque : phrase vide', () => {
     qualifications_ecarts: [{ module: 'ipe_2_fournisseurs', numero_compte: '401', cause: 'Cut-off', commentaire: 'Factures de décembre reçues en janvier' }],
     justifications_non_evaluables: { ipe_3_immobilisations: { commentaire: "Pas de registre des immobilisations fourni par l'entité" } },
   })
+  // Pour la soumission, un écart qualifié ne bloque plus ; il reste au-delà de la tolérance (CAC-044).
   assert.equal(circuit.phraseBlocages(etat), '')
-  assert.deepEqual(circuit.blocages(etat), { ecarts: 0, justifications: 0, demandes: 0 })
+  assert.deepEqual(circuit.blocages(etat), { ecarts: 0, justifications: 0, demandes: 0, horsTolerance: 1 })
+})
+
+test('CAC-044 : un module en écart (au-delà de la tolérance) bloque la validation, même qualifié', () => {
+  const etat = etatFictif({
+    qualifications_ecarts: [{ module: 'ipe_2_fournisseurs', numero_compte: '401', cause: 'Cut-off', commentaire: 'Factures de décembre reçues en janvier' }],
+    justifications_non_evaluables: { ipe_3_immobilisations: { commentaire: "Pas de registre des immobilisations fourni par l'entité" } },
+  })
+  assert.deepEqual(circuit.modulesHorsTolerance(etat), ['ipe_2_fournisseurs'])
+  assert.ok(circuit.phraseBlocages(etat, { avecDemandes: true }).startsWith('IPE non fiable, écart au-delà de la tolérance'))
+  etat.modules.ipe_2_fournisseurs.statut = 'ok'
+  assert.deepEqual(circuit.modulesHorsTolerance(etat), [])
+  assert.equal(circuit.phraseBlocages(etat, { avecDemandes: true }), '')
 })
 
 test('les demandes de correction ne comptent que si demandé (elles bloquent la validation, pas la soumission)', () => {

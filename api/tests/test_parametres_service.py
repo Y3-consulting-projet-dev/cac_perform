@@ -13,7 +13,7 @@ from src.services import verrou_ipe_service as verrou
 
 
 def test_valeurs_lues_a_la_source(monkeypatch):
-    monkeypatch.setitem(rapprochement.RACINES_COLLECTIFS, "clients", "411")
+    monkeypatch.setitem(rapprochement.RACINES_COLLECTIFS, "clients", ("411",))
     monkeypatch.setattr(revue, "CAUSES_ECART", ("Cause A",))
     monkeypatch.setattr(rapprochement, "TOLERANCE_ECART_IPE", 1.5)
     p = parametres_service.lire_parametres()
@@ -25,19 +25,32 @@ def test_valeurs_lues_a_la_source(monkeypatch):
 def test_valeurs_actuelles():
     p = parametres_service.lire_parametres()
     assert p["modifiable"] is False
-    assert [r["valeur"] for r in p["rapprochements"]["racines"]] == ["41", "40"]
+    assert [r["valeur"] for r in p["rapprochements"]["racines"]] == ["411, 412, 418", "401, 402, 408"]
     assert p["rapprochements"]["immobilisations"]["valeur"] == "20 à 28"
     assert p["rapprochements"]["immobilisations"]["detail"] == "20 à 27 : valeurs brutes · 28 : amortissements"
-    assert p["rapprochements"]["seuils"][1]["valeur"] == 0.0
+    assert p["rapprochements"]["seuils"][1]["valeur"] == 1000.0
+    assert p["rapprochements"]["seuils"][1]["applique"] is True
     assert p["rapprochements"]["seuils"][0]["valeur"] is None
     assert p["rapprochements"]["seuils"][0]["applique"] is False
-    # Proposés par le cahier des charges §2.4, affichés mais non appliqués : la tolérance reste 0.
-    assert [s["propose"] for s in p["rapprochements"]["seuils"]] == [0.5, 500_000]
-    assert "non appliqués" in p["rapprochements"]["seuils_source"]["reference"]
     assert [c["valeur"] for c in p["circularisation"]["cadence"]] == ["J0", "J+15", "J+30", "J+45"]
+    assert p["circularisation"]["forme"]["valeur"] == "Positive uniquement"
     assert [e["etape"] for e in p["etapes_verrou"]["bloquees"]] == [5, 6, 7, 8, 9, 10, 11]
     assert {s["categorie"] for s in (p["verrou"]["source"], p["causes_ecart"]["source"], p["circularisation"]["source"])} \
         <= {parametres_service.CAHIER_DES_CHARGES, parametres_service.SPEC_A_CONFIRMER, parametres_service.DECISION_PROVISOIRE}
+
+
+def test_sources_grille_de_verification():
+    """Les trois règles amendées citent leur ligne de la grille (« Grille de vérification, ligne CAC-0xx »)."""
+    p = parametres_service.lire_parametres()
+    attendues = {
+        "CAC-042": (p["rapprochements"]["racines_source"], p["rapprochements"]["immobilisations_source"]),
+        "CAC-044": (p["rapprochements"]["seuils_source"],),
+        "CAC-116": (p["circularisation"]["forme"]["source"],),
+    }
+    for ligne, sources in attendues.items():
+        for source in sources:
+            assert source["categorie"] == parametres_service.GRILLE_VERIFICATION
+            assert f"Grille de vérification, ligne {ligne}" in source["reference"]
 
 
 def test_etat_du_verrou_lu_dans_l_environnement(monkeypatch):
@@ -67,9 +80,9 @@ def test_regroupement_par_etape_ne_change_pas_la_liste_verrouillee():
     }
 
 
-def test_tolerance_par_defaut_des_rapprochements_inchangee():
+def test_tolerance_par_defaut_des_rapprochements_cac_044():
     for fonction in (rapprochement.rapprocher_famille, rapprochement.rapprocher_immobilisations):
-        assert inspect.signature(fonction).parameters["tolerance"].default == 0.0
+        assert inspect.signature(fonction).parameters["tolerance"].default == 1000.0
 
 
 def test_consultation_seule():

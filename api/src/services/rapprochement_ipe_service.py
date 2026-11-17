@@ -1,5 +1,6 @@
 """
-Rapprochements IPE-1/2/3 (clients↔411, fournisseurs↔40x, immobilisations↔2xxx)
+Rapprochements IPE-1/2/3 (clients↔411/412/418, fournisseurs↔401/402/408,
+immobilisations↔2xxx brut et 28xxx — Grille de vérification, ligne CAC-042)
 et validation manager de la fiabilité IPE. Nouveau périmètre V2 — voir
 docs/PLAN_verrou_IPE.md §4 et §5.
 
@@ -26,13 +27,16 @@ ambigu (plusieurs candidats) -> échec explicite (ValueError), aucune
 format détecté : numero_compte + solde_reel (= debit_fin - credit_fin), voir
 model.py.
 
+Tolérance d'écart : 1 000 FCFA (Grille de vérification, ligne CAC-044) ; au-delà,
+la fiabilité est forcée à non fiable.
+
 TODO(spec: CAC-IPE-01 §2) — explicitement non inventés ici, voir le détail
 dans chaque fonction : rattachement tiers↔collectif par préfixe le plus long
-(hypothèse de travail), tolérance d'écart (0 par défaut), convention de signe
+(hypothèse de travail), convention de signe
 harmonisée entre balance générale et auxiliaire, traitement des orphelins,
-conditions de passage à TRUE de ipe_fiabilite_validee. Pour IPE-3 :
-TODO(spec: CAC-IPE-01 §3) — granularité de la comparaison, tolérance,
-prise en compte des dépréciations (29).
+conditions de passage à TRUE de ipe_fiabilite_validee (procédure
+alternative CAC-045 non développée). Pour IPE-3 :
+TODO(spec: CAC-IPE-01 §3) — granularité de la comparaison.
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -56,35 +60,55 @@ COLLECTION_BALANCE = "Balance"
 # - "immobilisations" (IPE-3) : un fichier de BIENS, sans tiers — valeurs
 #   brutes contre comptes 20 à 27, amortissements cumulés contre comptes 28
 #   (rapprocher_immobilisations).
-# Racines des comptes collectifs rapprochés des balances auxiliaires — SEUL
-# endroit où elles sont définies. Valeurs provisoires = paramètre par défaut
-# du cahier des charges §2.4 (« 41 » clients, « 40 » fournisseurs) : une
-# racine « 411 » seule ne trouvait pas le collectif clients d'un plan de
-# comptes en 410000.
-# TODO(spec: CAC-IPE-01 §2) : racines définitives, et exclusion éventuelle
-# de sous-comptes (ex. 416 clients douteux, 419 avances reçues, 409).
+# Comptes collectifs rapprochés des balances auxiliaires — SEUL endroit où
+# ils sont définis (lus aussi par verification_fichier_service et
+# parametres_service). Source : Grille de vérification, ligne CAC-042
+# (IPE-01 v1.0 §2, §5) : BA clients = 411 + 412 + 418, BA fournisseurs =
+# 401 + 402 + 408. Remplace les racines provisoires « 41 » et « 40 » du
+# cahier des charges §2.4 : les autres comptes de la classe 4 (ex. 410000,
+# 416, 419, 409) ne sont plus rapprochés — ils sont listés à part
+# (comptes_hors_perimetre), sans effet sur le statut.
 RACINES_COLLECTIFS = {
-    "clients": "41",
-    "fournisseurs": "40",
+    "clients": ("411", "412", "418"),
+    "fournisseurs": ("401", "402", "408"),
 }
 
-FAMILLES_IPE: Dict[str, Dict[str, str]] = {
-    "ipe_1_clients": {"nature": "tiers", "racine_collectif": RACINES_COLLECTIFS["clients"], "type_auxiliaire": "auxiliaire_client"},
-    "ipe_2_fournisseurs": {"nature": "tiers", "racine_collectif": RACINES_COLLECTIFS["fournisseurs"], "type_auxiliaire": "auxiliaire_fournisseur"},
+FAMILLES_IPE: Dict[str, Dict[str, Any]] = {
+    "ipe_1_clients": {"nature": "tiers", "racines_collectif": RACINES_COLLECTIFS["clients"], "type_auxiliaire": "auxiliaire_client"},
+    "ipe_2_fournisseurs": {"nature": "tiers", "racines_collectif": RACINES_COLLECTIFS["fournisseurs"], "type_auxiliaire": "auxiliaire_fournisseur"},
     "ipe_3_immobilisations": {"nature": "immobilisations", "type_auxiliaire": "immobilisations"},
 }
 
 # IPE-3 : comptes de la balance générale comparés au fichier des
-# immobilisations. Les dépréciations (29) ne sont PAS prises en compte —
-# TODO(spec: CAC-IPE-01 §3) : granularité de la comparaison, tolérance,
-# prise en compte des dépréciations (29).
+# immobilisations. Grille de vérification, ligne CAC-042 : « 2xxx brut et
+# 28xxx » — valeurs brutes 20 à 27, amortissements 28. Les dépréciations
+# (29) ne sont PAS prises en compte.
+# TODO(spec: CAC-IPE-01 §3) : granularité de la comparaison.
 RACINES_IMMOBILISATIONS_BRUTES = ("20", "21", "22", "23", "24", "25", "26", "27")
 RACINE_AMORTISSEMENTS = "28"
 
 # Écart toléré entre la balance générale et le fichier complémentaire, en
-# FCFA : aucun (tout écart non nul est un écart). Décision provisoire —
-# TODO(spec: CAC-IPE-01 §2) : tolérance d'écart (seuil absolu et/ou en %).
-TOLERANCE_ECART_IPE = 0.0
+# FCFA. Source : Grille de vérification, ligne CAC-044 (IPE-01 v1.0 §4
+# IPE-ECART-01) : 1 000 FCFA par défaut ; au-delà, écart, et la fiabilité
+# est forcée à non fiable (forcer_non_fiable_si_ecart). Un écart égal à la
+# tolérance reste dans la tolérance.
+TOLERANCE_ECART_IPE = 1000.0
+
+
+def parametres_rapprochement() -> Dict[str, Any]:
+    """
+    Paramètres utilisés par un rapprochement, enregistrés avec lui
+    (Mission1.ipe.parametres_evalues) : un changement de paramètres impose de
+    relancer le rapprochement avant soumission ou validation
+    (revue_ipe_service.refus_rapprochement).
+    """
+    return {
+        "comptes_clients": list(RACINES_COLLECTIFS["clients"]),
+        "comptes_fournisseurs": list(RACINES_COLLECTIFS["fournisseurs"]),
+        "comptes_immobilisations_bruts": list(RACINES_IMMOBILISATIONS_BRUTES),
+        "comptes_amortissements": RACINE_AMORTISSEMENTS,
+        "tolerance_fcfa": TOLERANCE_ECART_IPE,
+    }
 
 
 def _solde_ligne_balance_generale(ligne: Dict[str, Any]) -> Optional[float]:
@@ -135,30 +159,56 @@ def normaliser_compte_collectif(numero: str) -> str:
     return normalise or numero  # jamais une chaîne vide (cas limite "00000000")
 
 
+def _en_tuple(racines) -> tuple:
+    return (racines,) if isinstance(racines, str) else tuple(racines)
+
+
+def comptes_hors_perimetre(lignes_balance_generale: List[Dict[str, Any]], racines) -> List[Dict[str, Any]]:
+    """
+    Fonction pure : comptes de la balance générale de la même classe que les
+    comptes rapprochés (mêmes deux premiers chiffres, ex. « 41 » pour 411,
+    412, 418) mais hors des racines rapprochées (ex. 410000, 416, 419).
+    Information seulement (Grille de vérification, ligne CAC-042) : ces
+    comptes ne sont pas rapprochés et n'ont aucun effet sur le statut.
+    """
+    racines = _en_tuple(racines)
+    classes = tuple({r[:2] for r in racines})
+    hors: Dict[str, float] = {}
+    for ligne in lignes_balance_generale:
+        numero = str(ligne.get("numero_compte") or "").strip()
+        if numero.startswith(classes) and not numero.startswith(racines):
+            hors[numero] = hors.get(numero, 0) + (_solde_ligne_balance_generale(ligne) or 0)
+    return [{"numero_compte": n, "solde_balance_generale": s} for n, s in sorted(hors.items())]
+
+
 def rapprocher_famille(
     lignes_balance_generale: List[Dict[str, Any]],
     lignes_auxiliaire: List[Dict[str, Any]],
-    racine_collectif: str,
+    racines_collectif,
     cle_identifiante: Optional[str],
     tolerance: float = TOLERANCE_ECART_IPE,
 ) -> Dict[str, Any]:
     """
     Rapprochement compte collectif par compte collectif (voir docstring du
-    module). Les comptes collectifs de la balance générale sont normalisés
+    module), sur les comptes de la balance générale qui commencent par l'une
+    des `racines_collectif` (RACINES_COLLECTIFS ; une chaîne seule est
+    acceptée). Les comptes collectifs de la balance générale sont normalisés
     (zéros de fin retirés, normaliser_compte_collectif) avant tout
     regroupement/rattachement. Rattachement d'un tiers à un collectif
     normalisé : préfixe le plus long qui correspond — hypothèse de travail,
     TODO(spec: CAC-IPE-01 §2).
     """
+    racines = _en_tuple(racines_collectif)
     lignes_bg_famille = [
         l for l in lignes_balance_generale
-        if str(l.get("numero_compte") or "").strip().startswith(racine_collectif)
+        if str(l.get("numero_compte") or "").strip().startswith(racines)
     ]
 
+    # Plus longs d'abord (préfixe le plus long), puis ordre des numéros :
+    # ordre stable des collectifs de même longueur (ex. 411, 412, 418).
     collectifs = sorted(
         {normaliser_compte_collectif(str(l.get("numero_compte") or "").strip()) for l in lignes_bg_famille},
-        key=len,
-        reverse=True,
+        key=lambda c: (-len(c), c),
     )
 
     def _collectif_du_tiers(numero_tiers: str) -> Optional[str]:
@@ -221,6 +271,7 @@ def rapprocher_famille(
         "orphelins_auxiliaire": orphelins_auxiliaire,
         "orphelins_balance_generale": orphelins_balance_generale,
         "lignes_non_calculables": lignes_non_calculables,
+        "comptes_hors_perimetre": comptes_hors_perimetre(lignes_balance_generale, racines),
         "ok": ok_global,
     }
 
@@ -283,9 +334,10 @@ def rapprocher_immobilisations(
     Contrôle complémentaire, bien par bien quand la valeur nette est fournie :
     valeur nette = valeur brute − amortissements cumulés.
 
-    TODO(spec: CAC-IPE-01 §3) : granularité de la comparaison, tolérance
-    (0 par défaut), prise en compte des dépréciations (comptes 29, exclues
-    ici).
+    Tolérance : TOLERANCE_ECART_IPE (Grille de vérification, ligne CAC-044),
+    aussi pour le contrôle de valeur nette. Dépréciations (comptes 29)
+    exclues : la ligne CAC-042 ne retient que 2xxx brut et 28xxx.
+    TODO(spec: CAC-IPE-01 §3) : granularité de la comparaison.
     """
     def numero(ligne):
         return str(ligne.get("numero_compte") or "").strip()
@@ -545,13 +597,15 @@ def evaluer_module(
     else:
         resultat = rapprocher_famille(
             lignes_balance_generale, lignes_fichier,
-            config["racine_collectif"], _cle_identifiante(lignes_fichier),
+            config["racines_collectif"], _cle_identifiante(lignes_fichier),
         )
         lignes = resultat["collectifs"]
         decision_statut = determiner_statut_module(resultat, fichier_absent)
         statut = decision_statut["statut"]
         specifique = {
             "ecart_global": sum(c["ecart"] for c in lignes) if lignes else None,
+            "comptes_rapproches": list(config["racines_collectif"]),
+            "comptes_hors_perimetre": resultat["comptes_hors_perimetre"],
             "tiers_orphelins": {
                 "balance_generale_seulement": resultat["orphelins_balance_generale"],
                 "auxiliaire_seulement": [o["numero"] for o in resultat["orphelins_auxiliaire"]],
@@ -563,6 +617,7 @@ def evaluer_module(
         "derniere_evaluation": {
             "date_evaluation": horodatage,
             "nature": config["nature"],
+            "tolerance_fcfa": TOLERANCE_ECART_IPE,
             "motif_non_evaluable": decision_statut["motif_non_evaluable"],
             "detail_collectifs": lignes,
             "lignes_non_calculables": resultat["lignes_non_calculables"],
@@ -578,12 +633,46 @@ def evaluer_module(
     }
 
 
+def forcer_non_fiable_si_ecart(etat_actuel: Dict[str, Any], modules: Dict[str, Any], horodatage: str) -> Dict[str, Any]:
+    """
+    Fonction pure : mises à jour Mongo imposées par la Grille de
+    vérification, ligne CAC-044 — un écart au-delà de la tolérance force la
+    fiabilité à non fiable (ipe_fiabilite_validee = False, statut_circuit
+    « valide » ramené à « en_cours » pour rester cohérent). Aucun module en
+    écart : {"set": {}, "historique": None}. L'historique garde la trace du
+    forçage quand il change la valeur.
+    """
+    en_ecart = revue_ipe_service.modules_hors_tolerance(modules)
+    if not en_ecart:
+        return {"set": {}, "historique": None}
+    updates: Dict[str, Any] = {"ipe.ipe_fiabilite_validee": False}
+    if (etat_actuel.get("statut_circuit") or "en_cours") == "valide":
+        updates["ipe.statut_circuit"] = "en_cours"
+    historique = None
+    if etat_actuel.get("ipe_fiabilite_validee") is not False:
+        historique = {
+            "horodatage": horodatage,
+            "utilisateur_id": None,
+            "action": "fiabilite_forcee_non_fiable",
+            "resultat": {"validee": False, "modules": en_ecart},
+            "commentaire": (
+                f"Écart au-delà de la tolérance de {TOLERANCE_ECART_IPE:,.0f} FCFA".replace(",", " ")
+                + " (Grille de vérification, ligne CAC-044) : fiabilité forcée à non fiable."
+            ),
+        }
+    return {"set": updates, "historique": historique}
+
+
 def evaluer_ipe(mission_id: str) -> Dict[str, Any]:
     """
     Lance le rapprochement des 3 familles IPE pour une mission et enregistre
-    le résultat dans Mission1.ipe.modules (+ entrée d'historique). Ne touche
-    JAMAIS ipe_fiabilite_validee : cette décision reste un acte de validation
-    manager séparé (valider_fiabilite ci-dessous, docs/PLAN_verrou_IPE.md §5).
+    le résultat dans Mission1.ipe.modules (+ entrée d'historique), avec les
+    paramètres utilisés (ipe.parametres_evalues).
+
+    ipe_fiabilite_validee n'est jamais mis à True ici (acte de validation
+    manager séparé, valider_fiabilite ci-dessous). Il est en revanche FORCÉ
+    à False si un module présente un écart au-delà de la tolérance (Grille
+    de vérification, ligne CAC-044 ; forcer_non_fiable_si_ecart).
     """
     lignes_balance_generale = _lire_balance_generale(mission_id)
 
@@ -596,13 +685,17 @@ def evaluer_ipe(mission_id: str) -> Dict[str, Any]:
         modules_doc[module] = evaluer_module(config, lignes_balance_generale, lignes_fichier, horodatage)
         resultat_par_module[module] = modules_doc[module]["statut"]
 
-    historique_entree = {
+    historique = [{
         "horodatage": horodatage,
         "utilisateur_id": None,  # pas de contrôle d'accès existant, voir CLAUDE.md
         "action": "evaluation",
         "resultat": resultat_par_module,
         "commentaire": None,
-    }
+    }]
+
+    forcage = forcer_non_fiable_si_ecart(verrou_ipe_service.lire_etat_ipe(mission_id), modules_doc, horodatage)
+    if forcage["historique"]:
+        historique.append(forcage["historique"])
 
     # Fichiers effectivement utilisés (_id par type, None si absent) : la
     # soumission pour revue exige un rapprochement fait sur les versions
@@ -612,8 +705,13 @@ def evaluer_ipe(mission_id: str) -> Dict[str, Any]:
     get_database()[COLLECTION_MISSION].update_one(
         {"_id": ObjectId(mission_id)},
         {
-            "$set": {"ipe.modules": modules_doc, "ipe.fichiers_evalues": fichiers_evalues},
-            "$push": {"ipe.historique": historique_entree},
+            "$set": {
+                "ipe.modules": modules_doc,
+                "ipe.fichiers_evalues": fichiers_evalues,
+                "ipe.parametres_evalues": parametres_rapprochement(),
+                **forcage["set"],
+            },
+            "$push": {"ipe.historique": {"$each": historique}},
         },
     )
 
@@ -757,9 +855,12 @@ def valider_fiabilite(
                 f"(statut actuel : {statut_circuit_actuel}). L'auditeur doit soumettre le contrôle "
                 "pour revue avant toute validation."
             )
-        # Écarts qualifiés, demandes de correction traitées, modules non
-        # évaluables justifiés (revue_ipe_service.refus_validation).
-        refus = revue_ipe_service.refus_validation(etat_actuel)
+        # Rapprochement fait avec les paramètres en vigueur, aucun écart
+        # au-delà de la tolérance (CAC-044), écarts qualifiés, demandes de
+        # correction traitées, modules non évaluables justifiés
+        # (revue_ipe_service.refus_validation).
+        refus = (revue_ipe_service.refus_parametres(etat_actuel, parametres_rapprochement())
+                 or revue_ipe_service.refus_validation(etat_actuel))
         if refus:
             raise ValueError(refus)
 

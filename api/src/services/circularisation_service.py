@@ -49,7 +49,16 @@ TYPES_TIERS = (
 )
 _TYPES = {t["cle"]: t for t in TYPES_TIERS}
 
-MODES = ("positif", "negatif")
+# Forme de confirmation : POSITIVE UNIQUEMENT (Grille de vérification,
+# ligne CAC-116, CIR-01 v1.0 §1). Le mode « negatif » n'est plus accepté ;
+# les sélections et mémos déjà enregistrés en mode négatif sont conservés
+# tels quels (historique) — MODE_RETIRE sert à les lire et à les signaler.
+MODES = ("positif",)
+MODE_RETIRE = "negatif"
+REFUS_MODE_NEGATIF = (
+    "Confirmation négative refusée : seule la forme positive est autorisée "
+    "(Grille de vérification, ligne CAC-116)."
+)
 STATUTS_MODIFIABLES = ("en_cours", "en_attente_correction")
 
 # Libellés des seuils de l'étape 5, tels que l'écran V1 les affiche. La
@@ -365,24 +374,25 @@ def decider_tiers(mission_id: str, type_tiers: str, numero: str, retenu: bool,
 def definir_mode(mission_id: str, type_tiers: str, mode: str, motif: Optional[str],
                  utilisateur_id: Optional[str]) -> Dict[str, Any]:
     """
-    Mode de confirmation : positif par défaut ; négatif avec motif obligatoire.
-    TODO(décision) : « décision du Manager » (maquette) enregistrée sans
-    contrôle de rôle, faute d'authentification. TODO(spec: CAC-CIR-01) :
-    conditions d'emploi de la confirmation négative.
+    Mode de confirmation : positif uniquement (Grille de vérification, ligne
+    CAC-116). Le mode négatif est refusé explicitement. Seul usage restant :
+    rétablir le mode positif sur une sélection enregistrée en négatif avant
+    cette règle (l'ancienne valeur reste dans le journal).
     """
     config = _type(type_tiers)
+    if mode == MODE_RETIRE:
+        raise ValueError(REFUS_MODE_NEGATIF)
     if mode not in MODES:
         raise ValueError("Mode de confirmation inconnu.")
     utilisateur_id = _exiger_utilisateur(utilisateur_id, "Mode de confirmation")
-    motif = _exiger_motif(motif, "Le motif de la confirmation négative") if mode == "negatif" else None
+    motif = None
     selection = _selection_modifiable(mission_id, type_tiers)
     if selection["mode"]["valeur"] == mode:
         raise ValueError(f"Le mode est déjà « {mode} ».")
     nouveau = {"valeur": mode, "motif": motif, "utilisateur_id": utilisateur_id, "horodatage": _maintenant()}
     _db()[COLLECTION_SELECTION].update_one({"_id": selection["_id"]}, {"$set": {"mode": nouveau}})
     _journaliser(mission_id, utilisateur_id, "Mode de confirmation modifié",
-                 f"{config['libelle']} · {'négatif' if mode == 'negatif' else 'positif'}"
-                 + (f" · « {motif} »" if motif else ""),
+                 f"{config['libelle']} · positif (forme positive uniquement, Grille de vérification, ligne CAC-116)",
                  type_tiers=type_tiers, selection_id=str(selection["_id"]))
     return etat_type(mission_id, type_tiers)
 
@@ -445,6 +455,8 @@ def soumettre_memo(mission_id: str, type_tiers: str, utilisateur_id: Optional[st
     raison = raison_a_refaire(selection, _fichier_actif(mission_id, config["type_fichier"]))
     if raison:
         raise ValueError(raison)
+    if (selection.get("mode") or {}).get("valeur") == MODE_RETIRE:
+        raise ValueError(REFUS_MODE_NEGATIF + " Rétablissez la confirmation positive avant de soumettre le mémo.")
     precedent = _memo_courant(str(selection["_id"]))
     version = (precedent["version"] + 1) if precedent else 1
     horodatage = _maintenant()

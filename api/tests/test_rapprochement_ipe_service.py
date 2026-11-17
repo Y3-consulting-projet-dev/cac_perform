@@ -31,17 +31,17 @@ def test_cas_equilibre_un_seul_collectif():
 
 
 def test_cas_en_ecart_construit():
-    lignes_bg = [{"numero_compte": "411", "solde_reel": 300.0}]
+    lignes_bg = [{"numero_compte": "411", "solde_reel": 300_000.0}]
     lignes_aux = [
-        {"numero_compte": "4111001", "solde_final_debit": 100.0, "solde_final_credit": 0.0},
-        # Écart introduit : 250 au lieu de 200.
-        {"numero_compte": "4111002", "solde_final_debit": 250.0, "solde_final_credit": 0.0},
+        {"numero_compte": "4111001", "solde_final_debit": 100_000.0, "solde_final_credit": 0.0},
+        # Écart introduit : 250 000 au lieu de 200 000 (au-delà de la tolérance de 1 000 FCFA).
+        {"numero_compte": "4111002", "solde_final_debit": 250_000.0, "solde_final_credit": 0.0},
     ]
 
     resultat = service.rapprocher_famille(lignes_bg, lignes_aux, "411", "numero_compte")
 
     assert resultat["ok"] is False
-    assert resultat["collectifs"][0]["ecart"] == -50.0
+    assert resultat["collectifs"][0]["ecart"] == -50_000.0
     assert resultat["collectifs"][0]["ok"] is False
 
 
@@ -310,8 +310,8 @@ def test_statut_non_evaluable_si_aucun_collectif_trouve():
 
 
 def test_statut_ecart_reel_reste_ecart():
-    lignes_bg = [{"numero_compte": "401", "solde_reel": -1000.0}]
-    lignes_aux = [{"numero_compte": "4011AAA", "solde_final_debit": 0.0, "solde_final_credit": 800.0}]
+    lignes_bg = [{"numero_compte": "401", "solde_reel": -10_000.0}]
+    lignes_aux = [{"numero_compte": "4011AAA", "solde_final_debit": 0.0, "solde_final_credit": 8_000.0}]
     resultat = service.rapprocher_famille(lignes_bg, lignes_aux, "40", "numero_compte")
 
     decision = service.determiner_statut_module(resultat, fichier_auxiliaire_absent=False)
@@ -455,3 +455,156 @@ def test_collectif_conserve_les_numeros_de_la_balance_generale():
     collectif = service.rapprocher_famille(lignes_bg, lignes_aux, "40", "numero_compte")["collectifs"][0]
     assert collectif["numero_compte"] == "401"
     assert collectif["comptes_balance_generale"] == ["401000"]
+
+
+# ---------------------------------------------------------------------------
+# Grille de vérification, lignes CAC-042 (comptes rapprochés) et CAC-044
+# (tolérance de 1 000 FCFA, fiabilité forcée à non fiable au-delà).
+# ---------------------------------------------------------------------------
+
+def test_cac_042_comptes_rapproches_definis_a_un_seul_endroit():
+    assert service.RACINES_COLLECTIFS == {"clients": ("411", "412", "418"), "fournisseurs": ("401", "402", "408")}
+    assert service.FAMILLES_IPE["ipe_1_clients"]["racines_collectif"] is service.RACINES_COLLECTIFS["clients"]
+    assert service.FAMILLES_IPE["ipe_2_fournisseurs"]["racines_collectif"] is service.RACINES_COLLECTIFS["fournisseurs"]
+    assert service.RACINES_IMMOBILISATIONS_BRUTES == ("20", "21", "22", "23", "24", "25", "26", "27")
+    assert service.RACINE_AMORTISSEMENTS == "28"
+
+
+def test_cac_042_clients_411_412_418_rapproches_416_et_419_hors_perimetre():
+    lignes_bg = [
+        {"numero_compte": "411000", "solde_reel": 100_000.0},
+        {"numero_compte": "412000", "solde_reel": 50_000.0},
+        {"numero_compte": "418000", "solde_reel": 20_000.0},
+        {"numero_compte": "416000", "solde_reel": 7_000.0},
+        {"numero_compte": "419000", "solde_reel": -3_000.0},
+    ]
+    lignes_aux = [
+        {"numero_compte": "4111A", "solde_final_debit": 100_000.0, "solde_final_credit": 0.0},
+        {"numero_compte": "4121B", "solde_final_debit": 50_000.0, "solde_final_credit": 0.0},
+        {"numero_compte": "4181C", "solde_final_debit": 20_000.0, "solde_final_credit": 0.0},
+    ]
+    resultat = service.rapprocher_famille(lignes_bg, lignes_aux, service.RACINES_COLLECTIFS["clients"], "numero_compte")
+    assert [c["numero_compte"] for c in resultat["collectifs"]] == ["411", "412", "418"]
+    assert resultat["ok"] is True
+    assert resultat["comptes_hors_perimetre"] == [
+        {"numero_compte": "416000", "solde_balance_generale": 7_000.0},
+        {"numero_compte": "419000", "solde_balance_generale": -3_000.0},
+    ]
+
+
+def test_cac_042_fournisseurs_401_402_408_rapproches_409_hors_perimetre():
+    lignes_bg = [
+        {"numero_compte": "401000", "solde_reel": -10_000.0},
+        {"numero_compte": "408000", "solde_reel": -2_000.0},
+        {"numero_compte": "409000", "solde_reel": 500.0},
+    ]
+    lignes_aux = [
+        {"numero_compte": "4011X", "solde_final_debit": 0.0, "solde_final_credit": 10_000.0},
+        {"numero_compte": "4081Y", "solde_final_debit": 0.0, "solde_final_credit": 2_000.0},
+    ]
+    resultat = service.rapprocher_famille(lignes_bg, lignes_aux, service.RACINES_COLLECTIFS["fournisseurs"], "numero_compte")
+    assert [c["numero_compte"] for c in resultat["collectifs"]] == ["401", "408"]
+    assert [c["numero_compte"] for c in resultat["comptes_hors_perimetre"]] == ["409000"]
+
+
+def test_cac_042_collectif_410000_n_est_plus_rapproche():
+    """Cas KDG : collectif clients en 410000. Plus rapproché : module non évaluable, compte signalé."""
+    lignes_bg = [{"numero_compte": "410000", "solde_reel": 300.0}]
+    lignes_aux = [{"numero_compte": "4111AV", "solde_final_debit": 300.0, "solde_final_credit": 0.0}]
+    resultat = service.rapprocher_famille(lignes_bg, lignes_aux, service.RACINES_COLLECTIFS["clients"], "numero_compte")
+    assert resultat["collectifs"] == []
+    assert resultat["comptes_hors_perimetre"] == [{"numero_compte": "410000", "solde_balance_generale": 300.0}]
+    decision = service.determiner_statut_module(resultat, fichier_auxiliaire_absent=False)
+    assert decision == {"statut": "non_evaluable", "motif_non_evaluable": "aucun_compte_collectif_trouve"}
+
+
+def test_cac_044_tolerance_par_defaut_1000_fcfa():
+    import inspect
+    assert service.TOLERANCE_ECART_IPE == 1000.0
+    for fonction in (service.rapprocher_famille, service.rapprocher_immobilisations):
+        assert inspect.signature(fonction).parameters["tolerance"].default == 1000.0
+
+
+def _ecart_clients(ecart):
+    lignes_bg = [{"numero_compte": "411", "solde_reel": 1_000_000.0 + ecart}]
+    lignes_aux = [{"numero_compte": "4111A", "solde_final_debit": 1_000_000.0, "solde_final_credit": 0.0}]
+    return service.rapprocher_famille(lignes_bg, lignes_aux, "411", "numero_compte")
+
+
+def test_cac_044_ecart_egal_a_la_tolerance_reste_ok():
+    assert _ecart_clients(1000.0)["ok"] is True
+    assert _ecart_clients(-1000.0)["ok"] is True
+
+
+def test_cac_044_ecart_au_dela_de_la_tolerance_est_un_ecart():
+    assert _ecart_clients(1000.5)["ok"] is False
+    assert _ecart_clients(-1001.0)["ok"] is False
+
+
+def test_cac_044_uat_003_ecart_de_250000_fcfa():
+    resultat = _ecart_clients(250_000.0)
+    assert resultat["ok"] is False
+    assert service.determiner_statut_module(resultat, False)["statut"] == "ecart"
+
+
+def test_cac_044_tolerance_appliquee_aux_immobilisations():
+    lignes_bg = [{"numero_compte": "2410", "solde_reel": 100_500.0}, {"numero_compte": "2841", "solde_reel": -40_000.0}]
+    biens = [{"code_bien": "B1", "numero_compte": "2410", "valeur_brute": 100_000.0, "amortissements_cumules": 40_000.0}]
+    assert service.rapprocher_immobilisations(lignes_bg, biens)["ok"] is True
+    lignes_bg[0]["solde_reel"] = 102_000.0
+    assert service.rapprocher_immobilisations(lignes_bg, biens)["ok"] is False
+
+
+def _modules(statut_ipe_2):
+    return {"ipe_1_clients": {"statut": "ok"}, "ipe_2_fournisseurs": {"statut": statut_ipe_2},
+            "ipe_3_immobilisations": {"statut": "non_evaluable"}}
+
+
+def test_cac_044_ecart_force_la_fiabilite_a_non_fiable():
+    etat = {"ipe_fiabilite_validee": True, "statut_circuit": "valide"}
+    forcage = service.forcer_non_fiable_si_ecart(etat, _modules("ecart"), "2026-11-17T10:00:00+00:00")
+    assert forcage["set"] == {"ipe.ipe_fiabilite_validee": False, "ipe.statut_circuit": "en_cours"}
+    assert forcage["historique"]["action"] == "fiabilite_forcee_non_fiable"
+    assert forcage["historique"]["resultat"] == {"validee": False, "modules": ["ipe_2_fournisseurs"]}
+    assert "1 000 FCFA" in forcage["historique"]["commentaire"]
+    assert "CAC-044" in forcage["historique"]["commentaire"]
+
+
+def test_cac_044_premier_rapprochement_en_ecart_fixe_false_sans_toucher_au_circuit():
+    forcage = service.forcer_non_fiable_si_ecart({"ipe_fiabilite_validee": None, "statut_circuit": "en_cours"},
+                                                 _modules("ecart"), "h")
+    assert forcage["set"] == {"ipe.ipe_fiabilite_validee": False}
+    assert forcage["historique"] is not None
+
+
+def test_cac_044_deja_non_fiable_pas_de_nouvelle_trace():
+    forcage = service.forcer_non_fiable_si_ecart({"ipe_fiabilite_validee": False, "statut_circuit": "soumis_pour_revue"},
+                                                 _modules("ecart"), "h")
+    assert forcage["set"] == {"ipe.ipe_fiabilite_validee": False}
+    assert forcage["historique"] is None
+
+
+def test_cac_044_sans_ecart_rien_n_est_force():
+    forcage = service.forcer_non_fiable_si_ecart({"ipe_fiabilite_validee": True, "statut_circuit": "valide"},
+                                                 _modules("ok"), "h")
+    assert forcage == {"set": {}, "historique": None}
+
+
+def test_parametres_rapprochement_enregistres_avec_l_evaluation():
+    assert service.parametres_rapprochement() == {
+        "comptes_clients": ["411", "412", "418"],
+        "comptes_fournisseurs": ["401", "402", "408"],
+        "comptes_immobilisations_bruts": ["20", "21", "22", "23", "24", "25", "26", "27"],
+        "comptes_amortissements": "28",
+        "tolerance_fcfa": 1000.0,
+    }
+
+
+def test_evaluer_module_tiers_expose_comptes_rapproches_et_hors_perimetre():
+    config = service.FAMILLES_IPE["ipe_1_clients"]
+    lignes_bg = [{"numero_compte": "411000", "solde_reel": 100.0}, {"numero_compte": "410000", "solde_reel": 50.0}]
+    lignes_aux = [{"numero_compte": "4111A", "solde_final_debit": 100.0, "solde_final_credit": 0.0}]
+    evaluation = service.evaluer_module(config, lignes_bg, lignes_aux, "h")["derniere_evaluation"]
+    assert evaluation["comptes_rapproches"] == ["411", "412", "418"]
+    assert evaluation["comptes_hors_perimetre"] == [{"numero_compte": "410000", "solde_balance_generale": 50.0}]
+    assert evaluation["tolerance_fcfa"] == 1000.0

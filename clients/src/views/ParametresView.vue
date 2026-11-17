@@ -20,7 +20,10 @@ onMounted(async () => {
 const MENTION_LECTURE_SEULE = "Modification réservée aux administrateurs, disponible avec l'authentification"
 
 // Catégories de source (parametres_service) : libellé et badge de la charte.
+// Grille de vérification : amendements qui font foi sur le cahier des charges ;
+// la référence cite la ligne (« Grille de vérification, ligne CAC-0xx »).
 const SOURCES = {
+  grille_verification: { libelle: 'Grille de vérification', classe: 'bg-green-100 text-green-700' },
   cahier_des_charges: { libelle: 'Cahier des charges', classe: 'bg-gray-100 text-gray-700' },
   spec_a_confirmer: { libelle: 'Spec à confirmer', classe: 'bg-orange-100 text-orange-700' },
   decision_provisoire: { libelle: 'Décision provisoire', classe: 'bg-orange-100 text-orange-700' },
@@ -97,16 +100,14 @@ const LIBELLE = 'flex flex-col gap-1.5 text-sm font-semibold'
               <label v-for="s in parametres.rapprochements.seuils" :key="s.libelle" :class="LIBELLE">{{ s.libelle }}
                 <input :value="s.applique ? formaterMontant(s.valeur) : 'Non appliqué'" readonly :title="MENTION_LECTURE_SEULE"
                        :class="[CHAMP, s.applique ? '' : 'text-gray-500 italic']" />
-                <span class="text-xs font-normal text-gray-500">
-                  Cahier des charges §2.4 : {{ formaterMontant(s.propose) }} {{ s.propose_unite }} par défaut · non appliqué
-                </span>
+                <span class="text-xs font-normal text-gray-500">{{ s.note }}</span>
               </label>
             </div>
             <p class="m-0 text-[13px] text-gray-500 flex flex-wrap items-center gap-2">
               <span :class="['px-3 py-1 rounded-full text-xs font-semibold', SOURCES[parametres.rapprochements.racines_source.categorie].classe]">
                 {{ SOURCES[parametres.rapprochements.racines_source.categorie].libelle }}
               </span>
-              Racines clients et fournisseurs : {{ parametres.rapprochements.racines_source.reference }}
+              Comptes clients et fournisseurs : {{ parametres.rapprochements.racines_source.reference }}
             </p>
             <p class="m-0 text-[13px] text-gray-500 flex flex-wrap items-center gap-2">
               <span :class="['px-3 py-1 rounded-full text-xs font-semibold', SOURCES[parametres.rapprochements.immobilisations_source.categorie].classe]">
@@ -151,6 +152,15 @@ const LIBELLE = 'flex flex-col gap-1.5 text-sm font-semibold'
                 {{ SOURCES[parametres.circularisation.source.categorie].libelle }}
               </span>
               {{ parametres.circularisation.source.reference }}
+            </p>
+            <label :class="LIBELLE">{{ parametres.circularisation.forme.libelle }}
+              <input :value="parametres.circularisation.forme.valeur" readonly :title="MENTION_LECTURE_SEULE" :class="CHAMP" />
+            </label>
+            <p class="m-0 text-[13px] text-gray-500 flex flex-wrap items-center gap-2">
+              <span :class="['px-3 py-1 rounded-full text-xs font-semibold', SOURCES[parametres.circularisation.forme.source.categorie].classe]">
+                {{ SOURCES[parametres.circularisation.forme.source.categorie].libelle }}
+              </span>
+              {{ parametres.circularisation.forme.source.reference }}
             </p>
           </section>
 

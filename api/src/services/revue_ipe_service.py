@@ -211,6 +211,33 @@ def refus_rapprochement(etat: Dict[str, Any], references_actuelles: Dict[str, Op
     return None
 
 
+def refus_parametres(etat: Dict[str, Any], parametres_actuels: Dict[str, Any]) -> Optional[str]:
+    """
+    Fonction pure : message de refus si le dernier rapprochement n'a pas été
+    fait avec les paramètres en vigueur (rapprochement_ipe_service.
+    parametres_rapprochement : comptes rapprochés, tolérance — Grille de
+    vérification, lignes CAC-042 et CAC-044) ; None sinon. Un rapprochement
+    enregistré avant cet enregistrement des paramètres doit être relancé.
+    """
+    if not etat.get("modules"):
+        return None  # refus_rapprochement : « Lancez d'abord le rapprochement. »
+    if etat.get("parametres_evalues") != parametres_actuels:
+        return (
+            "Relancez le rapprochement : les paramètres de rapprochement (comptes rapprochés, tolérance "
+            "d'écart) ont changé depuis le dernier rapprochement (Grille de vérification, lignes CAC-042 et CAC-044)."
+        )
+    return None
+
+
+def modules_hors_tolerance(modules: Optional[Dict[str, Any]]) -> List[str]:
+    """
+    Fonction pure : modules au statut "ecart", c'est-à-dire avec au moins un
+    écart au-delà de la tolérance (Grille de vérification, ligne CAC-044) —
+    jamais "non_evaluable".
+    """
+    return [cle for cle, module in (modules or {}).items() if module.get("statut") == "ecart"]
+
+
 def refus_soumission(etat: Dict[str, Any]) -> Optional[str]:
     """
     Fonction pure : message de refus de « Soumettre pour revue », ou None.
@@ -244,7 +271,22 @@ def refus_validation(etat: Dict[str, Any]) -> Optional[str]:
     Fonction pure : message de refus d'une validation positive, ou None.
     Appelée par rapprochement_ipe_service.valider_fiabilite en plus du
     contrôle de statut ("soumis_pour_revue").
+
+    Grille de vérification, ligne CAC-044 : un écart au-delà de la tolérance
+    rend l'IPE non fiable — la validation est refusée, même écart qualifié.
+    La procédure alternative qui permettrait de débloquer (ligne CAC-045)
+    n'est pas développée : voir docs/PLAN_procedure_alternative_IPE.md.
     """
+    en_ecart = modules_hors_tolerance(etat.get("modules"))
+    if en_ecart:
+        tolerance = (etat.get("parametres_evalues") or {}).get("tolerance_fcfa")
+        seuil = f" de {tolerance:,.0f} FCFA".replace(",", " ") if isinstance(tolerance, (int, float)) else ""
+        return (
+            f"Validation refusée : écart au-delà de la tolérance{seuil} sur " + ", ".join(en_ecart)
+            + ". L'IPE est non fiable (Grille de vérification, ligne CAC-044) ; la procédure "
+            "alternative (ligne CAC-045) n'est pas encore disponible dans l'outil."
+        )
+
     manquants = ecarts_non_qualifies(etat.get("modules"), etat.get("qualifications_ecarts"))
     if manquants:
         return "Validation refusée : écart(s) non qualifié(s) (cause + commentaire) : " + ", ".join(manquants) + "."
@@ -303,7 +345,10 @@ def soumettre_pour_revue(
             f"correction » (statut actuel : {statut_actuel})."
         )
 
-    refus = refus_rapprochement(etat, verrou_ipe_service.references_fichiers_actuelles(mission_id)) or refus_soumission(etat)
+    from src.services import rapprochement_ipe_service  # import différé : ce module-là importe celui-ci
+    refus = (refus_rapprochement(etat, verrou_ipe_service.references_fichiers_actuelles(mission_id))
+             or refus_parametres(etat, rapprochement_ipe_service.parametres_rapprochement())
+             or refus_soumission(etat))
     if refus:
         raise ValueError(refus)
 

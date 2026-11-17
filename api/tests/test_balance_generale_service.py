@@ -106,18 +106,22 @@ def test_lecture_d_un_fichier_8_colonnes_avec_lignes_de_titre():
 
 
 def test_racines_des_collectifs_definies_a_un_seul_endroit():
-    assert ipe.RACINES_COLLECTIFS == {"clients": "41", "fournisseurs": "40"}
-    assert ipe.FAMILLES_IPE["ipe_1_clients"]["racine_collectif"] == "41"
-    assert ipe.FAMILLES_IPE["ipe_2_fournisseurs"]["racine_collectif"] == "40"
+    # Grille de vérification, ligne CAC-042 : remplace les racines « 41 » et « 40 ».
+    assert ipe.RACINES_COLLECTIFS == {"clients": ("411", "412", "418"), "fournisseurs": ("401", "402", "408")}
+    assert ipe.FAMILLES_IPE["ipe_1_clients"]["racines_collectif"] == ("411", "412", "418")
+    assert ipe.FAMILLES_IPE["ipe_2_fournisseurs"]["racines_collectif"] == ("401", "402", "408")
 
 
-def test_collectif_clients_en_410000_rattache_les_tiers_4111():
+def test_collectif_clients_en_410000_n_est_plus_rapproche():
+    """Avant la ligne CAC-042, la racine « 41 » rattachait les tiers 4111 au collectif 410000 (KDG).
+    Il n'est plus rapproché : signalé comme compte hors périmètre, tiers orphelins."""
     lignes_bg = [{"numero_compte": "410000", "solde_reel": 300.0}]
     lignes_aux = [{"numero_compte": "4111AV", "solde_final_debit": 200.0, "solde_final_credit": 0.0},
                   {"numero_compte": "4111KD", "solde_final_debit": 100.0, "solde_final_credit": 0.0}]
     resultat = ipe.rapprocher_famille(lignes_bg, lignes_aux, ipe.RACINES_COLLECTIFS["clients"], "numero_compte")
-    assert resultat["collectifs"][0]["nb_tiers_rattaches"] == 2
-    assert resultat["collectifs"][0]["ok"] is True
+    assert resultat["collectifs"] == []
+    assert [c["numero_compte"] for c in resultat["comptes_hors_perimetre"]] == ["410000"]
+    assert len(resultat["orphelins_auxiliaire"]) == 2
 
 
 def test_remplacement_de_la_balance_generale_invalide_une_validation_ipe():

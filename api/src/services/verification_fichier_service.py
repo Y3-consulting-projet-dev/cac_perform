@@ -3,7 +3,9 @@ Vérifications AVANT l'enregistrement d'un fichier complémentaire (balance
 auxiliaire clients/fournisseurs, fichier des immobilisations) :
 
 1. cohérence du type : les comptes du fichier correspondent-ils à la carte
-   choisie (41x clients, 40x fournisseurs, 2x immobilisations) ?
+   choisie (411/412/418 clients, 401/402/408 fournisseurs — comptes
+   rapprochés par l'IPE, Grille de vérification ligne CAC-042 — et 2x
+   immobilisations) ?
 2. cohérence de l'exercice : l'année lue dans le nom du fichier ou ses
    lignes de titre correspond-elle à l'exercice audité de la mission ?
 
@@ -21,15 +23,27 @@ from bson import ObjectId
 from bson.errors import InvalidId
 
 from src.services import mapping_apercu_service as apercu_service
+from src.services.rapprochement_ipe_service import RACINES_COLLECTIFS
 from src.utils.database import get_database
 
-# Famille de comptes attendue par type de fichier (racine SYSCOHADA).
+
+def _liste(racines) -> str:
+    return ", ".join(racines)
+
+
+# Famille de comptes attendue par type de fichier. Clients et fournisseurs :
+# les comptes rapprochés par l'IPE (RACINES_COLLECTIFS, seul endroit où ils
+# sont définis — Grille de vérification, ligne CAC-042).
 FAMILLES_COMPTES = {
-    "auxiliaire_client": {"racine": "41", "libelle": "comptes clients (41x)", "court": "client (41x)",
+    "auxiliaire_client": {"racines": RACINES_COLLECTIFS["clients"],
+                          "libelle": f"comptes clients ({_liste(RACINES_COLLECTIFS['clients'])})",
+                          "court": f"client ({_liste(RACINES_COLLECTIFS['clients'])})",
                           "fichier": "une balance auxiliaire clients"},
-    "auxiliaire_fournisseur": {"racine": "40", "libelle": "comptes fournisseurs (40x)", "court": "fournisseur (40x)",
+    "auxiliaire_fournisseur": {"racines": RACINES_COLLECTIFS["fournisseurs"],
+                               "libelle": f"comptes fournisseurs ({_liste(RACINES_COLLECTIFS['fournisseurs'])})",
+                               "court": f"fournisseur ({_liste(RACINES_COLLECTIFS['fournisseurs'])})",
                                "fichier": "une balance auxiliaire fournisseurs"},
-    "immobilisations": {"racine": "2", "libelle": "comptes d'immobilisations (2x)", "court": "d'immobilisation (2x)",
+    "immobilisations": {"racines": ("2",), "libelle": "comptes d'immobilisations (2x)", "court": "d'immobilisation (2x)",
                         "fichier": "un fichier des immobilisations"},
 }
 
@@ -46,9 +60,9 @@ def famille_du_compte(numero: Any) -> Optional[str]:
     texte = str(numero or "").strip()
     if not texte or not texte[0].isdigit():
         return None  # code tiers alphanumérique (ex. « FRS001 ») : non concluant
-    # Racines les plus longues d'abord : « 40 »/« 41 » avant « 2 ».
-    for type_fichier, famille in sorted(FAMILLES_COMPTES.items(), key=lambda kv: -len(kv[1]["racine"])):
-        if texte.startswith(famille["racine"]):
+    # Racines les plus longues d'abord : « 411 »/« 401 »… avant « 2 ».
+    for type_fichier, famille in sorted(FAMILLES_COMPTES.items(), key=lambda kv: -max(map(len, kv[1]["racines"]))):
+        if texte.startswith(tuple(famille["racines"])):
             return type_fichier
     return "autres"
 
@@ -83,7 +97,7 @@ def controler_type(type_fichier: str, numeros: Iterable[Any]) -> Dict[str, Any]:
     if dominante in FAMILLES_COMPTES:
         contenu = f"des {FAMILLES_COMPTES[dominante]['libelle']}"
     else:
-        contenu = "surtout des comptes hors des familles 40x, 41x et 2x"
+        contenu = "surtout des comptes hors des " + ", ".join(f["libelle"] for f in FAMILLES_COMPTES.values())
     resultat["alerte"] = {
         "code": "type_incoherent",
         "message": (

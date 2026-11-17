@@ -33,11 +33,36 @@ const props = defineProps({ missionId: String, integre: Boolean })
 const emit = defineEmits(['etat-ipe', 'ouvrir-ecran'])
 const notyf = useNotyf()
 
-// Libellés de la maquette 1_Fiabilite_IPE. Racines : rapprochement_ipe_service.RACINES_COLLECTIFS.
-const LIBELLES_MODULE = {
-  ipe_1_clients: 'IPE-1 · Clients (racine 41)',
-  ipe_2_fournisseurs: 'IPE-2 · Fournisseurs (racine 40)',
-  ipe_3_immobilisations: 'IPE-3 · Immobilisations (20 à 28)',
+// Libellés de la maquette 1_Fiabilite_IPE. Comptes rapprochés : renvoyés par le
+// serveur (parametres_rapprochement, source unique rapprochement_ipe_service —
+// Grille de vérification, ligne CAC-042), jamais recopiés ici.
+const LIBELLES_MODULE_COURTS = {
+  ipe_1_clients: 'IPE-1 · Clients',
+  ipe_2_fournisseurs: 'IPE-2 · Fournisseurs',
+  ipe_3_immobilisations: 'IPE-3 · Immobilisations',
+}
+
+function libelleCourt(cle) {
+  return LIBELLES_MODULE_COURTS[cle] || cle
+}
+
+function comptesDuModule(cle) {
+  const p = ipeEtat.value?.parametres_rapprochement
+  if (!p) return ''
+  if (cle === 'ipe_1_clients') return p.comptes_clients.join(', ')
+  if (cle === 'ipe_2_fournisseurs') return p.comptes_fournisseurs.join(', ')
+  if (cle === 'ipe_3_immobilisations') return `${p.comptes_immobilisations_bruts[0]} à ${p.comptes_amortissements}`
+  return ''
+}
+
+function libelleModule(cle) {
+  const comptes = comptesDuModule(cle)
+  return comptes ? `${libelleCourt(cle)} (${comptes})` : libelleCourt(cle)
+}
+
+// Tolérance d'écart du dernier rapprochement (Grille de vérification, ligne CAC-044).
+function formatTolerance(valeur) {
+  return typeof valeur === 'number' ? `${valeur.toLocaleString('fr-FR')} FCFA` : ''
 }
 
 // Fichier complémentaire comparé par chaque module (colonne « Fichier » de la synthèse).
@@ -303,7 +328,7 @@ const syntheseModules = computed(() => {
   const modules = ipeEtat.value?.modules || {}
   return ORDRE_MODULES.map((cle) => ({
     cle,
-    libelle: LIBELLES_MODULE[cle] || cle,
+    libelle: libelleModule(cle),
     statut: modules[cle]?.statut || null,
     ecartGlobal: modules[cle]?.derniere_evaluation?.ecart_global ?? null,
   }))
@@ -340,6 +365,7 @@ const raisonSoumission = computed(() => {
   return blocages ? `Avant de soumettre : ${blocages}` : ''
 })
 const raisonValidation = computed(() => {
+  if (!rapprochementAJour.value) return ipeEtat.value.rapprochement_a_jour.raison
   const blocages = circuit.phraseBlocages(ipeEtat.value, { avecDemandes: true })
   return blocages ? `Avant de valider : ${blocages}` : ''
 })
@@ -403,9 +429,15 @@ const peutSoumettre = computed(
 // pourrait la marquer traitée) — même règle que le backend.
 const utilisateurIdentifie = computed(() => !!utilisateurConnecte())
 const peutDemanderCorrection = computed(() => statutCircuit.value === 'soumis_pour_revue' && utilisateurIdentifie.value)
+// Écart au-delà de la tolérance : IPE non fiable, validation refusée par le
+// serveur (Grille de vérification, ligne CAC-044) ; rapprochement fait avec
+// les paramètres et fichiers en vigueur (revue_ipe_service.refus_parametres).
+const modulesHorsTolerance = computed(() => circuit.modulesHorsTolerance(ipeEtat.value))
 const peutValider = computed(
   () =>
     statutCircuit.value === 'soumis_pour_revue' &&
+    rapprochementAJour.value &&
+    modulesHorsTolerance.value.length === 0 &&
     ecartsNonQualifies.value.length === 0 &&
     demandesCorrectionNonTraitees.value.length === 0 &&
     modulesNonEvaluablesSansJustification.value.length === 0
@@ -977,7 +1009,7 @@ function back() {
               <template v-for="(module, cle) in modulesAffiches" :key="cle">
                 <div class="flex justify-between items-center gap-3 flex-wrap">
                   <h2 class="m-0 text-[17px] font-bold tracking-[0.3px] uppercase text-blue-ycube flex items-center gap-3">
-                    {{ (LIBELLES_MODULE[cle] || cle).split(' (')[0] }} · détail {{ estImmobilisations(module) ? 'par compte' : 'par compte collectif' }}
+                    {{ libelleCourt(cle) }} · détail {{ estImmobilisations(module) ? 'par compte' : 'par compte collectif' }}
                     <span
                       class="px-2.5 py-1 rounded-full text-[13px] font-bold normal-case tracking-normal"
                       :class="STATUT_MODULE_INFO[module.statut]?.classe || 'bg-gray-100 text-gray-700'"
@@ -1151,6 +1183,21 @@ function back() {
                     Aucun compte collectif trouvé dans la balance générale pour ce module.
                   </p>
 
+                  <!-- Tolérance (CAC-044) et comptes de la même classe non rapprochés (CAC-042) : information -->
+                  <p v-if="module.statut === 'ecart' && module.derniere_evaluation.tolerance_fcfa !== undefined"
+                     class="m-0 text-sm text-red-700">
+                    Écart au-delà de la tolérance de {{ formatTolerance(module.derniere_evaluation.tolerance_fcfa) }} :
+                    IPE non fiable (Grille de vérification, ligne CAC-044). La procédure alternative (ligne CAC-045)
+                    n'est pas encore disponible dans l'outil.
+                  </p>
+                  <p v-if="module.derniere_evaluation.comptes_hors_perimetre?.length"
+                     class="m-0 px-4 py-3.5 rounded-[10px] bg-gray-50 text-sm text-gray-700">
+                    <strong>{{ module.derniere_evaluation.comptes_hors_perimetre.length }} compte(s) de la balance générale non rapproché(s)</strong>
+                    — seuls les comptes {{ (module.derniere_evaluation.comptes_rapproches || []).join(', ') }} le sont
+                    (Grille de vérification, ligne CAC-042) :
+                    {{ module.derniere_evaluation.comptes_hors_perimetre.map((c) => `${c.numero_compte} (${formatMontant(c.solde_balance_generale)})`).join(', ') }}.
+                  </p>
+
                   <!-- Tiers sans compte collectif : traitement attendu TODO(spec: CAC-IPE-01) -->
                   <div
                     v-if="module.derniere_evaluation.tiers_orphelins?.auxiliaire_seulement?.length || module.derniere_evaluation.tiers_orphelins?.balance_generale_seulement?.length"
@@ -1175,7 +1222,7 @@ function back() {
                   <div v-if="listeOrphelinsOuverte" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" @click.self="listeOrphelinsOuverte = false">
                     <div class="bg-white rounded-[14px] w-full max-w-3xl border-[22px] border-white p-0.5 relative max-h-[90vh] overflow-auto flex flex-col gap-4 text-sm shadow-[0_8px_24px_rgba(4,60,93,0.16)]">
                       <div class="flex justify-between items-start gap-3">
-                        <h3 class="m-0 text-lg font-bold text-blue-ycube">{{ (LIBELLES_MODULE[cle] || cle).split(' (')[0] }} · rattachements manquants</h3>
+                        <h3 class="m-0 text-lg font-bold text-blue-ycube">{{ libelleCourt(cle) }} · rattachements manquants</h3>
                         <button class="w-11 h-11 rounded-[10px] bg-[#f5f7fa] text-blue-ycube hover:bg-gray-100 transition" aria-label="Fermer" @click="listeOrphelinsOuverte = false">
                           <i class="fa-solid fa-xmark"></i>
                         </button>
@@ -1213,7 +1260,7 @@ function back() {
             <h2 class="m-0 text-[17px] font-bold tracking-[0.3px] uppercase text-blue-ycube">Modules non évaluables · justification</h2>
             <div v-for="cleModule in modulesNonEvaluables" :key="cleModule" class="flex flex-col gap-1.5">
               <label :for="`justification-${cleModule}`" class="text-sm font-bold">
-                {{ (LIBELLES_MODULE[cleModule] || cleModule).split(' (')[0] }}
+                {{ libelleCourt(cleModule) }}
                 <span v-if="ipeEtat.justifications_non_evaluables?.[cleModule]" class="font-normal text-gray-500">
                   — enregistrée par {{ ipeEtat.justifications_non_evaluables[cleModule].utilisateur_id || 'Non identifié' }},
                   {{ formatHorodatage(ipeEtat.justifications_non_evaluables[cleModule].horodatage) }}

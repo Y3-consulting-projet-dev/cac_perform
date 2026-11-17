@@ -26,14 +26,20 @@ def _reponse(etat, code=200):
     """
     Réponse commune : état IPE + statut affiché + liste des causes d'écart
     (source unique : revue_ipe_service.CAUSES_ECART, jamais recopiée côté
-    frontend) + fraîcheur du rapprochement (raison du refus de soumission
-    s'il n'est pas lancé ou porte sur des fichiers remplacés depuis).
+    frontend) + paramètres de rapprochement en vigueur + fraîcheur du
+    rapprochement (raison du refus de soumission s'il n'est pas lancé, porte
+    sur des fichiers remplacés depuis, ou a été fait avec d'autres paramètres).
     """
     etat["statut_affiche"] = verrou_ipe_service.statut_affiche(etat)
     etat["causes_ecart"] = list(revue_ipe_service.CAUSES_ECART)
+    # Paramètres en vigueur (comptes rapprochés, tolérance) : libellés des
+    # modules à l'écran, sans recopie côté frontend.
+    parametres = rapprochement_ipe_service.parametres_rapprochement()
+    etat["parametres_rapprochement"] = parametres
     mission_id = (request.view_args or {}).get("mission_id")
     if mission_id:
-        raison = revue_ipe_service.refus_rapprochement(etat, verrou_ipe_service.references_fichiers_actuelles(mission_id))
+        raison = (revue_ipe_service.refus_rapprochement(etat, verrou_ipe_service.references_fichiers_actuelles(mission_id))
+                  or revue_ipe_service.refus_parametres(etat, parametres))
         etat["rapprochement_a_jour"] = {"ok": raison is None, "raison": raison}
     return make_response(jsonify({"success": True, "data": etat}), code)
 

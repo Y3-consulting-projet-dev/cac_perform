@@ -120,14 +120,20 @@ def test_module_non_evaluable_justifie():
 # ---------------------------------------------------------------------------
 
 def _etat_validable():
+    # Aucun écart au-delà de la tolérance : depuis la Grille de vérification,
+    # ligne CAC-044, un module en écart n'est jamais validable.
     return {
         "modules": {
-            **_modules_avec_un_ecart(),
+            "ipe_2_fournisseurs": {
+                "statut": "ok",
+                "derniere_evaluation": {"detail_collectifs": [{"numero_compte": "4011", "ok": True}]},
+            },
             "ipe_1_clients": {"statut": "non_evaluable"},
         },
-        "qualifications_ecarts": [_qualification()],
+        "qualifications_ecarts": [],
         "remarques": [{"type": "demande_correction", "traitee": True}],
         "justifications_non_evaluables": {"ipe_1_clients": {"commentaire": "Justification écrite du module."}},
+        "parametres_evalues": {"tolerance_fcfa": 1000.0},
     }
 
 
@@ -135,10 +141,39 @@ def test_validation_permise_quand_tout_est_regle():
     assert service.refus_validation(_etat_validable()) is None
 
 
-def test_validation_refusee_si_ecart_non_qualifie():
+def test_cac_044_validation_refusee_si_ecart_au_dela_de_la_tolerance_meme_qualifie():
     etat = _etat_validable()
-    etat["qualifications_ecarts"] = []
-    assert "non qualifié" in service.refus_validation(etat)
+    etat["modules"].update(_modules_avec_un_ecart())
+    etat["qualifications_ecarts"] = [_qualification()]
+    refus = service.refus_validation(etat)
+    assert "au-delà de la tolérance de 1 000 FCFA" in refus
+    assert "ipe_2_fournisseurs" in refus and "CAC-044" in refus and "CAC-045" in refus
+
+
+def test_cac_044_refus_d_ecart_prioritaire_sur_la_qualification():
+    etat = _etat_validable()
+    etat["modules"].update(_modules_avec_un_ecart())
+    assert "CAC-044" in service.refus_validation(etat)
+
+
+def test_modules_hors_tolerance_ignore_les_non_evaluables():
+    modules = {**_modules_avec_un_ecart(), "ipe_1_clients": {"statut": "non_evaluable"},
+               "ipe_3_immobilisations": {"statut": "ok"}}
+    assert service.modules_hors_tolerance(modules) == ["ipe_2_fournisseurs"]
+
+
+def test_refus_parametres_si_rapprochement_fait_avec_d_autres_parametres():
+    actuels = {"comptes_clients": ["411", "412", "418"], "tolerance_fcfa": 1000.0}
+    etat = {"modules": {"ipe_1_clients": {"statut": "ok"}}, "parametres_evalues": None}
+    assert "Relancez le rapprochement" in service.refus_parametres(etat, actuels)
+    etat["parametres_evalues"] = {**actuels, "tolerance_fcfa": 0.0}
+    assert "CAC-042" in service.refus_parametres(etat, actuels)
+    etat["parametres_evalues"] = dict(actuels)
+    assert service.refus_parametres(etat, actuels) is None
+
+
+def test_refus_parametres_sans_rapprochement_laisse_parler_refus_rapprochement():
+    assert service.refus_parametres({"modules": {}}, {"tolerance_fcfa": 1000.0}) is None
 
 
 def test_validation_refusee_si_demande_de_correction_non_traitee():
@@ -187,8 +222,17 @@ def test_soumission_exige_la_justification_des_modules_non_evaluables():
 
 def test_soumission_exige_toujours_la_qualification_des_ecarts():
     etat = _etat_validable()
+    etat["modules"].update(_modules_avec_un_ecart())
     etat["qualifications_ecarts"] = []
     assert "non qualifié" in service.refus_soumission(etat)
+
+
+def test_cac_044_soumission_reste_possible_avec_un_ecart_qualifie():
+    """L'écart rend l'IPE non fiable (validation refusée), mais l'auditeur peut documenter et soumettre."""
+    etat = _etat_validable()
+    etat["modules"].update(_modules_avec_un_ecart())
+    etat["qualifications_ecarts"] = [_qualification()]
+    assert service.refus_soumission(etat) is None
 
 
 def test_soumission_ne_depend_pas_des_demandes_de_correction():

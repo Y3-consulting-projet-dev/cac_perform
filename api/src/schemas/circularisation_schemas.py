@@ -5,7 +5,7 @@ identifié) sont vérifiées par circularisation_service, avec ses messages.
 """
 from marshmallow import Schema, fields, validate, EXCLUDE
 
-from src.services.circularisation_service import MODES
+from src.services.circularisation_service import MODES, MODE_RETIRE
 
 
 class _Base(Schema):
@@ -26,7 +26,9 @@ class DecisionTiersSchema(_Base):
 
 
 class ModeSchema(_Base):
-    mode = fields.Str(required=True, validate=validate.OneOf(MODES))
+    # « negatif » passe le schéma pour recevoir le refus explicite du service
+    # (Grille de vérification, ligne CAC-116), pas un « valeur inconnue ».
+    mode = fields.Str(required=True, validate=validate.OneOf(MODES + (MODE_RETIRE,)))
     motif = fields.Str(load_default=None, allow_none=True)
 
 

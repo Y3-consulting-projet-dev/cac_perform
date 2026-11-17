@@ -28,6 +28,20 @@ def test_famille_du_compte():
     assert verif.famille_du_compte(None) is None
 
 
+def test_familles_suivent_les_comptes_rapproches_cac_042():
+    """Mêmes comptes que le rapprochement IPE (RACINES_COLLECTIFS, un seul endroit)."""
+    from src.services import rapprochement_ipe_service as ipe
+    assert verif.FAMILLES_COMPTES["auxiliaire_client"]["racines"] is ipe.RACINES_COLLECTIFS["clients"]
+    assert verif.FAMILLES_COMPTES["auxiliaire_fournisseur"]["racines"] is ipe.RACINES_COLLECTIFS["fournisseurs"]
+    for numero in ("412100", "418000"):
+        assert verif.famille_du_compte(numero) == "auxiliaire_client"
+    for numero in ("402100", "408000"):
+        assert verif.famille_du_compte(numero) == "auxiliaire_fournisseur"
+    for numero in ("410000", "416000", "419000", "409000"):
+        assert verif.famille_du_compte(numero) == "autres"
+    assert "411, 412, 418" in verif.FAMILLES_COMPTES["auxiliaire_client"]["libelle"]
+
+
 def test_fichier_fournisseurs_sur_la_carte_immobilisations_alerte():
     resultat = verif.controler_type("immobilisations", ["401100", "401200", "408000"])
     assert resultat["alerte"]["code"] == "type_incoherent"

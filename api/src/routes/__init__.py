@@ -272,7 +272,7 @@ def register_routes(app):
 
     @mission_bp.route('/<mission_id>/circularisation/<type_tiers>/mode', methods=['PUT'])
     def definir_mode_cir(mission_id, type_tiers):
-        """PUT /api/v1/missions/<id>/circularisation/<type_tiers>/mode - Mode de confirmation (négatif : motif obligatoire)"""
+        """PUT /api/v1/missions/<id>/circularisation/<type_tiers>/mode - Mode de confirmation (positif uniquement, CAC-116 : négatif refusé)"""
         return CircularisationResource.definir_mode(mission_id, type_tiers)
 
     @mission_bp.route('/<mission_id>/circularisation/<type_tiers>/memo', methods=['GET'])

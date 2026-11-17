@@ -113,6 +113,9 @@ def lire_etat_ipe(mission_id: str) -> Dict[str, Any]:
         # Fichiers utilisés par le dernier rapprochement (None : inconnus) —
         # revue_ipe_service.refus_rapprochement.
         "fichiers_evalues": ipe.get("fichiers_evalues"),
+        # Paramètres du dernier rapprochement (None : inconnus) —
+        # revue_ipe_service.refus_parametres.
+        "parametres_evalues": ipe.get("parametres_evalues"),
     })
     return etat
 

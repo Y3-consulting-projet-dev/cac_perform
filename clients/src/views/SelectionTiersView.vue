@@ -22,7 +22,7 @@ const typeActif = ref('fournisseurs')
 const filtre = ref('tous')
 const enCours = ref(false)
 const memoOuvert = ref(false)
-// Fenêtre de motif : { titre, action(motif) } — retenir/exclure un tiers, confirmation négative.
+// Fenêtre de motif : { titre, action(motif) } — retenir/exclure un tiers.
 const fenetreMotif = ref(null)
 const motif = ref('')
 
@@ -99,14 +99,14 @@ function basculerTiers(tiers) {
     (m) => deciderTiers(props.missionId, typeActif.value, tiers.numero, retenir, m, utilisateurConnecte()))
 }
 
-function changerMode(mode) {
-  if (mode === selection.value?.mode?.valeur) return
-  if (mode === 'negatif') {
-    ouvrirMotif('Confirmation négative · motif de la décision',
-      (m) => definirMode(props.missionId, typeActif.value, 'negatif', m, utilisateurConnecte()))
-  } else {
-    executer(() => definirMode(props.missionId, typeActif.value, 'positif', null, utilisateurConnecte()), 'Mode positif rétabli')
-  }
+// Forme positive uniquement (Grille de vérification, ligne CAC-116) : le mode
+// négatif n'est plus proposé et le serveur le refuse. Une sélection enregistrée
+// en négatif avant cette règle reste affichée telle quelle (historique) ;
+// rétablir la forme positive est la seule action possible.
+const modeNegatifHistorique = computed(() => selection.value?.mode?.valeur === 'negatif')
+
+function retablirModePositif() {
+  executer(() => definirMode(props.missionId, typeActif.value, 'positif', null, utilisateurConnecte()), 'Mode positif rétabli')
 }
 
 function formatMontant(valeur) {
@@ -241,22 +241,19 @@ const RADIO = 'flex gap-2.5 items-start text-[15px]'
               </fieldset>
               <fieldset :class="FIELDSET">
                 <legend class="px-1 text-[15px] font-semibold">Mode de confirmation</legend>
-                <label :class="RADIO">
-                  <input type="radio" name="mode" class="w-[18px] h-[18px] mt-0.5 accent-blue-ycube"
-                         :checked="(selection?.mode?.valeur || 'positif') === 'positif'"
-                         :disabled="!modifiable || enCours" @change="changerMode('positif')" />
-                  Positive (par défaut)
-                </label>
-                <label :class="RADIO">
-                  <input type="radio" name="mode" class="w-[18px] h-[18px] mt-0.5 accent-blue-ycube"
-                         :checked="selection?.mode?.valeur === 'negatif'"
-                         :disabled="!modifiable || enCours" @change="changerMode('negatif')" />
-                  <span>Négative · décision du Manager, motif obligatoire
-                    <span v-if="selection?.mode?.valeur === 'negatif'" class="block text-[13px] text-gray-500">
-                      « {{ selection.mode.motif }} » · {{ selection.mode.utilisateur_id }} · {{ formatDateHeureFr(selection.mode.horodatage) }}
-                    </span>
+                <p class="m-0 text-[15px] font-semibold text-gray-800">Positive uniquement</p>
+                <span class="text-[13px] text-gray-500">Grille de vérification, ligne CAC-116 · la confirmation négative n'est pas autorisée.</span>
+                <div v-if="modeNegatifHistorique" class="flex flex-col gap-2 px-4 py-3 rounded-[10px] bg-orange-100 text-orange-700 text-sm">
+                  <span>
+                    Cette sélection a été enregistrée en confirmation négative avant cette règle :
+                    « {{ selection.mode.motif }} » · {{ selection.mode.utilisateur_id }} · {{ formatDateHeureFr(selection.mode.horodatage) }}.
+                    Rétablissez la forme positive avant de soumettre le mémo.
                   </span>
-                </label>
+                  <button type="button" :disabled="!modifiable || enCours" @click="retablirModePositif"
+                          class="self-start px-4 py-2 rounded-lg border border-blue-ycube text-blue-ycube font-semibold hover:bg-blue-ycube hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed">
+                    Rétablir la confirmation positive
+                  </button>
+                </div>
               </fieldset>
             </div>
 

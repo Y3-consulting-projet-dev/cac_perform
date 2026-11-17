@@ -47,12 +47,22 @@ export function modulesNonEvaluablesSansJustification(etat) {
     .map(([cle]) => cle)
 }
 
+// Modules avec un écart au-delà de la tolérance (statut « ecart ») : l'IPE est
+// non fiable et la validation est refusée, même écart qualifié (Grille de
+// vérification, ligne CAC-044 ; serveur : revue_ipe_service.modules_hors_tolerance).
+export function modulesHorsTolerance(etat) {
+  return Object.entries(etat?.modules || {})
+    .filter(([, m]) => m.statut === 'ecart')
+    .map(([cle]) => cle)
+}
+
 // Décompte des points bloquants, pour l'écran et la barre latérale.
 export function blocages(etat) {
   return {
     ecarts: ecartsNonQualifies(etat).length,
     justifications: modulesNonEvaluablesSansJustification(etat).length,
     demandes: demandesCorrectionNonTraitees(etat).length,
+    horsTolerance: modulesHorsTolerance(etat).length,
   }
 }
 
@@ -61,10 +71,14 @@ function pluriel(n, singulier, plurielForme) {
 }
 
 // « 1 écart à qualifier, 2 justifications à écrire » ; '' si rien ne bloque.
-// `avecDemandes` : les demandes de correction ne bloquent que la validation.
+// `avecDemandes` : contexte de la validation — les demandes de correction et
+// les écarts au-delà de la tolérance (CAC-044) ne bloquent que la validation.
 export function phraseBlocages(etat, { avecDemandes = false } = {}) {
   const b = blocages(etat)
   const morceaux = []
+  if (avecDemandes && b.horsTolerance) {
+    morceaux.push('IPE non fiable, écart au-delà de la tolérance (procédure alternative non disponible)')
+  }
   if (b.ecarts) morceaux.push(pluriel(b.ecarts, 'écart à qualifier', 'écarts à qualifier'))
   if (b.justifications) morceaux.push(pluriel(b.justifications, 'justification à écrire', 'justifications à écrire'))
   if (avecDemandes && b.demandes) morceaux.push(pluriel(b.demandes, 'demande de correction à traiter', 'demandes de correction à traiter'))

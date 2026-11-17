@@ -7,17 +7,22 @@ sa source (cahier des charges, spec à confirmer, décision provisoire).
 Pas de modification possible tant qu'il n'y a pas d'authentification
 (CLAUDE.md, point de sécurité connu) : aucune fonction d'écriture.
 
-TODO(décision) : chaque rapprochement devra mémoriser les paramètres utilisés
-(racines, tolérance, causes), pour qu'un changement de réglage ne modifie pas
-les résultats des missions déjà traitées.
+Chaque rapprochement IPE mémorise les comptes rapprochés et la tolérance
+utilisés (Mission1.ipe.parametres_evalues) : un changement de réglage impose
+de relancer le rapprochement avant soumission ou validation.
 """
 from typing import Any, Dict
 
+from src.services import circularisation_service as circularisation
 from src.services import rapprochement_ipe_service as rapprochement
 from src.services import revue_ipe_service as revue
 from src.services import verrou_ipe_service as verrou
 
 # Catégories de source affichées à côté de chaque réglage.
+# GRILLE_VERIFICATION : grille de vérification officielle transmise par la
+# direction (amendements, qui font foi sur le cahier des charges) ; la
+# référence cite la ligne : « Grille de vérification, ligne CAC-0xx ».
+GRILLE_VERIFICATION = "grille_verification"
 CAHIER_DES_CHARGES = "cahier_des_charges"
 SPEC_A_CONFIRMER = "spec_a_confirmer"
 DECISION_PROVISOIRE = "decision_provisoire"
@@ -33,12 +38,6 @@ CADENCE_RELANCES = (
     {"cle": "relance_2", "libelle": "Relance 2", "jour": 30, "description": "Relance 2 et alerte du Manager"},
     {"cle": "alternative", "libelle": "Alternative", "jour": 45, "description": "Procédures alternatives requises"},
 )
-
-# Seuils d'écart PROPOSÉS par défaut par le cahier des charges §2.4, NON
-# appliqués à ce jour : la tolérance utilisée reste
-# rapprochement_ipe_service.TOLERANCE_ECART_IPE (0). Affichés pour information.
-# TODO(spec: CAC-IPE-01 §2) : seuils définitifs et leur application.
-SEUILS_PROPOSES_CAHIER_DES_CHARGES = {"absolu_fcfa": 500_000, "pourcentage": 0.5}
 
 # Étapes du workflow jamais bloquées par le verrou (avant l'ouverture des
 # cycles : CLAUDE.md, séquencement métier), affichées pour compléter la liste.
@@ -61,6 +60,10 @@ def _racines_immobilisations() -> Dict[str, str]:
     }
 
 
+def _comptes(racines) -> str:
+    return ", ".join(racines)
+
+
 def lire_parametres() -> Dict[str, Any]:
     """Réglages réellement utilisés par le code, avec leur source. Lecture seule."""
     racines = rapprochement.RACINES_COLLECTIFS
@@ -75,26 +78,29 @@ def lire_parametres() -> Dict[str, Any]:
         },
         "rapprochements": {
             "racines": [
-                {"libelle": "Racine clients", "valeur": racines["clients"]},
-                {"libelle": "Racine fournisseurs", "valeur": racines["fournisseurs"]},
+                {"libelle": "Comptes clients", "valeur": _comptes(racines["clients"])},
+                {"libelle": "Comptes fournisseurs", "valeur": _comptes(racines["fournisseurs"])},
             ],
-            "racines_source": _source(CAHIER_DES_CHARGES,
-                                      "Valeurs par défaut du cahier des charges §2.4 · à confirmer par CAC-IPE-01 §2"),
+            "racines_source": _source(GRILLE_VERIFICATION,
+                                      "Grille de vérification, ligne CAC-042 · remplace les racines 41 et 40 "
+                                      "du cahier des charges §2.4 ; les autres comptes de la classe 4 "
+                                      "(ex. 410000) ne sont pas rapprochés"),
             "immobilisations": {"libelle": "Immobilisations", **_racines_immobilisations(),
                                 "exclusion": "dépréciations (29) non prises en compte"},
-            "immobilisations_source": _source(SPEC_A_CONFIRMER, "Périmètre IPE-3 à confirmer par CAC-IPE-01 §3"),
+            "immobilisations_source": _source(GRILLE_VERIFICATION,
+                                              "Grille de vérification, ligne CAC-042 (2xxx brut et 28xxx)"),
             # Ordre de la maquette 7_Parametres : % puis FCFA.
             "seuils": [
                 {"libelle": "Seuil d'écart significatif (%)", "valeur": None, "applique": False,
-                 "propose_unite": "%", "propose": SEUILS_PROPOSES_CAHIER_DES_CHARGES["pourcentage"]},
-                {"libelle": "Seuil d'écart absolu (FCFA)", "valeur": rapprochement.TOLERANCE_ECART_IPE,
-                 "applique": True, "propose_unite": "FCFA",
-                 "propose": SEUILS_PROPOSES_CAHIER_DES_CHARGES["absolu_fcfa"]},
+                 "note": "Non prévu par la Grille de vérification, ligne CAC-044 (tolérance en FCFA seulement)"},
+                {"libelle": "Tolérance d'écart (FCFA)", "valeur": rapprochement.TOLERANCE_ECART_IPE,
+                 "applique": True,
+                 "note": "Au-delà : écart, fiabilité forcée à non fiable"},
             ],
-            "seuils_source": _source(DECISION_PROVISOIRE,
-                                     "Aucune tolérance appliquée : tout écart non nul est un écart. "
-                                     "Le cahier des charges §2.4 propose 0,5 % et 500 000 FCFA par défaut, "
-                                     "non appliqués à ce jour · à confirmer par CAC-IPE-01 §2"),
+            "seuils_source": _source(GRILLE_VERIFICATION,
+                                     "Grille de vérification, ligne CAC-044 · 1 000 FCFA par défaut ; au-delà, "
+                                     "écart et fiabilité forcée à non fiable (remplace la proposition du "
+                                     "cahier des charges §2.4 : 0,5 % et 500 000 FCFA)"),
         },
         "causes_ecart": {
             "valeurs": list(revue.CAUSES_ECART),
@@ -105,6 +111,12 @@ def lire_parametres() -> Dict[str, Any]:
                         for c in CADENCE_RELANCES],
             "utilisee": True,
             "source": _source(SPEC_A_CONFIRMER, "Cadence à confirmer par CAC-CIR-01 · échéances figées à l'envoi de chaque demande"),
+            "forme": {
+                "libelle": "Forme de confirmation",
+                "valeur": "Positive uniquement" if circularisation.MODES == ("positif",) else ", ".join(circularisation.MODES),
+                "source": _source(GRILLE_VERIFICATION,
+                                  "Grille de vérification, ligne CAC-116 · confirmation négative refusée"),
+            },
         },
         "etapes_verrou": {
             "bloquees": [{"etape": e["etape"], "libelle": e["libelle"]} for e in verrou.ETAPES_VERROUILLABLES],
