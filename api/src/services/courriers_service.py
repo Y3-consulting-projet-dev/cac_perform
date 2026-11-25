@@ -11,14 +11,21 @@ generation_documents_service) est le lot 2 de ce plan. L'envoi reste manuel
 (sous-lot c).
 
 Collections : `CirCoordonnees` (annuaire par client, une version par
-modification), `CirModele` (versions de chaque modèle C1 à C5) ; actions au
-journal `CirJournal` (module « Courriers »). Rien n'est supprimé.
+modification), `CirModele` (versions de chaque modèle C1 à C5, par variante
+CAC / EC) ; actions au journal `CirJournal` (module « Courriers »). Rien n'est
+supprimé.
+
+Modèles du cabinet (docs/PLAN_modeles_cabinet.md, lot A) : chargés en base
+par charger_modeles_cabinet (script api/charger_modeles_cabinet.py),
+idempotent grâce à l'empreinte sha256 de chaque fichier.
 """
+import hashlib
 import html
 import io
 import re
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
@@ -42,6 +49,31 @@ MODELES = (
     {"code": "C5", "type_tiers": "banques", "libelle": "Banques"},
 )
 _MODELES = {m["code"]: m for m in MODELES}
+
+# Variantes des lettres du cabinet : mission de commissariat aux comptes (CAC)
+# ou d'expertise comptable (EC). Une version active par (code, variante).
+VARIANTES = ("CAC", "EC")
+# TODO(décision) : VARIANTE PROVISOIRE POUR TOUTES LES MISSIONS. Le choix
+# CAC / EC dépend du type de mission, qui n'existe pas encore (lot B de
+# docs/PLAN_modeles_cabinet.md). D'ici là, seule la variante CAC est proposée
+# à l'écran et utilisée ; les versions EC sont chargées mais jamais proposées.
+VARIANTE_PAR_DEFAUT = "CAC"
+
+# Lettres du cabinet converties au lot A (commit b48c555), dans le dépôt :
+# (code, variante, fichier). C4 Bailleurs : aucune lettre du cabinet, le
+# modèle reste « à importer ».
+DOSSIER_MODELES_CABINET = Path(__file__).resolve().parent.parent / "modeles" / "courriers"
+MODELES_CABINET = (
+    ("C1", "CAC", "C1_clients_CAC.docx"),
+    ("C1", "EC", "C1_clients_EC.docx"),
+    ("C2", "CAC", "C2_fournisseurs_CAC.docx"),
+    ("C2", "EC", "C2_fournisseurs_EC.docx"),
+    ("C3", "CAC", "C3_avocats_CAC.docx"),
+    ("C3", "EC", "C3_avocats_EC.docx"),
+    ("C5", "CAC", "C5_banques_CAC.docx"),
+    ("C5", "EC", "C5_banques_EC.docx"),
+)
+IMPORTE_PAR_CHARGEMENT = "Chargement des modèles du cabinet"
 
 # Champs de fusion que l'outil sait alimenter aujourd'hui, avec leur source.
 # TODO(spec: CAC-CIR-01) : liste officielle des champs et de leur syntaxe.
@@ -140,6 +172,7 @@ def resume_modele(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
     return {
         "_id": str(doc["_id"]), "version": doc["version"], "nom_fichier": doc["nom_fichier"],
+        "variante": doc.get("variante"), "origine": (doc.get("origine") or {}).get("type") or "import_manuel",
         "importe_par": doc["importe_par"], "importe_le": doc["importe_le"], "champs": doc["champs"],
         "paragraphes": doc.get("paragraphes") or [],
         "champs_inconnus": [c for c in doc["champs"] if c not in CHAMPS_DISPONIBLES],
@@ -200,8 +233,21 @@ def _entite(mission: Dict[str, Any]) -> Dict[str, Any]:
     return {"entite": (client or {}).get("company_name"), "adresse": (client or {}).get("address"), "exercice": annee}
 
 
-def _modele_actif(code: str) -> Optional[Dict[str, Any]]:
-    return _db()[COLLECTION_MODELE].find_one({"code": code, "actif": True})
+def _modele_actif(code: str, variante: str = VARIANTE_PAR_DEFAUT) -> Optional[Dict[str, Any]]:
+    """
+    Version active d'un modèle pour une variante (CAC par défaut, voir
+    VARIANTE_PAR_DEFAUT). Une version sans variante (importée avant le
+    chargement des modèles du cabinet) n'est plus proposée.
+    """
+    return _db()[COLLECTION_MODELE].find_one({"code": code, "variante": variante, "actif": True})
+
+
+def _derniere_version(code: str, variante: str) -> int:
+    """Numéro de version le plus élevé de la lignée (les versions sans variante comptent dans la variante par défaut)."""
+    docs = _db()[COLLECTION_MODELE].find({"code": code, "variante": variante})
+    if variante == VARIANTE_PAR_DEFAUT:
+        docs = list(docs) + list(_db()[COLLECTION_MODELE].find({"code": code, "variante": None}))
+    return max((d.get("version") or 0 for d in docs), default=0)
 
 
 def _coordonnees(id_client: str, type_tiers: str, numero: str) -> Optional[Dict[str, Any]]:
@@ -239,6 +285,8 @@ def lire_courriers(mission_id: str) -> Dict[str, Any]:
     return {
         "entite": entite,
         "modeles": modeles,
+        # TODO(décision) : variante unique en attendant le type de mission (VARIANTE_PAR_DEFAUT).
+        "variante": {"utilisee": VARIANTE_PAR_DEFAUT, "provisoire": True},
         "champs_disponibles": CHAMPS_DISPONIBLES,
         "groupes": groupes,
         "generation_disponible": False,  # en attente des bibliothèques (PLAN §5)
@@ -292,7 +340,11 @@ def _gridfs():
 
 def importer_modele(mission_id: str, code: str, nom_fichier: Optional[str], contenu: bytes,
                     utilisateur_id: Optional[str]) -> Dict[str, Any]:
-    """Nouvelle version d'un modèle Word : fichier dans GridFS, champs détectés, version précédente archivée."""
+    """
+    Nouvelle version d'un modèle Word : fichier dans GridFS, champs détectés,
+    version précédente archivée. Toujours dans la variante par défaut
+    (VARIANTE_PAR_DEFAUT, TODO(décision)) : la seule proposée à l'écran.
+    """
     _mission(mission_id)
     if code not in _MODELES:
         raise ValueError(f"Modèle inconnu : {code}.")
@@ -308,9 +360,11 @@ def importer_modele(mission_id: str, code: str, nom_fichier: Optional[str], cont
     precedent = _modele_actif(code)
     if precedent:
         db[COLLECTION_MODELE].update_one({"_id": precedent["_id"]}, {"$set": {"actif": False}})
-    version = (precedent["version"] + 1) if precedent else 1
+    version = _derniere_version(code, VARIANTE_PAR_DEFAUT) + 1
     db[COLLECTION_MODELE].insert_one({
-        "code": code, "type_tiers": _MODELES[code]["type_tiers"], "version": version, "actif": True,
+        "code": code, "type_tiers": _MODELES[code]["type_tiers"], "variante": VARIANTE_PAR_DEFAUT,
+        "version": version, "actif": True, "origine": {"type": "import_manuel"},
+        "empreinte": hashlib.sha256(contenu).hexdigest(),
         "nom_fichier": nom_fichier, "fichier_id": fichier_id, "champs": champs, "paragraphes": paragraphes,
         "importe_par": utilisateur_id, "importe_le": _maintenant(), "mission_id": mission_id,
         "statut": STATUT_PROVISOIRE, "validation": None,
@@ -360,3 +414,89 @@ def lire_fichier_modele(modele_id: str) -> Dict[str, Any]:
     if not doc:
         raise ValueError("Modèle introuvable.")
     return {"nom_fichier": doc["nom_fichier"], "contenu": _gridfs().get(doc["fichier_id"]).read()}
+
+
+# --- Modèles du cabinet : chargement en base (script api/charger_modeles_cabinet.py) ---
+
+def marquer_test(modele_ids: List[str]) -> List[Dict[str, Any]]:
+    """
+    Marque des versions de modèle comme fichiers de TEST : inactives, champ
+    `test`, rien n'est supprimé (fichier GridFS et validation conservés dans
+    l'historique). Idempotent : une version déjà marquée n'est pas modifiée.
+    Identifiant inconnu -> ValueError, rien n'est écrit.
+    """
+    db = _db()
+    docs = []
+    for modele_id in modele_ids:
+        try:
+            doc = db[COLLECTION_MODELE].find_one({"_id": ObjectId(modele_id)})
+        except (InvalidId, TypeError):
+            doc = None
+        if not doc:
+            raise ValueError(f"Modèle introuvable : {modele_id}.")
+        docs.append(doc)
+    rapport = []
+    for doc in docs:
+        ligne = {"_id": str(doc["_id"]), "code": doc["code"], "nom_fichier": doc["nom_fichier"]}
+        if doc.get("test"):
+            rapport.append({**ligne, "action": "deja_marque_test"})
+            continue
+        db[COLLECTION_MODELE].update_one({"_id": doc["_id"]}, {"$set": {
+            "actif": False, "test": True, "marque_test_le": _maintenant(), "marque_test_par": IMPORTE_PAR_CHARGEMENT,
+        }})
+        rapport.append({**ligne, "action": "marque_test"})
+    return rapport
+
+
+def charger_modeles_cabinet(dossier: Path = DOSSIER_MODELES_CABINET) -> List[Dict[str, Any]]:
+    """
+    Charge les lettres du cabinet (MODELES_CABINET) comme nouvelles versions
+    PROVISOIRES de leur (code, variante), fichiers dans GridFS comme un import
+    à l'écran. Idempotent : un fichier dont l'empreinte sha256 existe déjà pour
+    ce (code, variante), active ou non, n'est pas rechargé — un modèle importé
+    ensuite à l'écran n'est donc jamais écrasé par une relance.
+
+    Dans la variante par défaut, une version active sans variante (importée
+    avant ce chargement) est archivée (actif=False), jamais supprimée.
+    Aucun envoi, aucune mission : pas d'entrée au Journal d'audit (tenu par
+    mission) ; la trace est sur chaque version (importe_par, origine, empreinte).
+    """
+    db = _db()
+    fichiers = []
+    for code, variante, nom in MODELES_CABINET:
+        chemin = Path(dossier) / nom
+        if not chemin.is_file():
+            raise ValueError(f"Fichier du modèle introuvable : {chemin}.")
+        fichiers.append((code, variante, nom, chemin.read_bytes()))
+
+    rapport = []
+    for code, variante, nom, contenu in fichiers:
+        empreinte = hashlib.sha256(contenu).hexdigest()
+        ligne = {"code": code, "variante": variante, "nom_fichier": nom}
+        existant = db[COLLECTION_MODELE].find_one({"code": code, "variante": variante, "empreinte": empreinte})
+        if existant:
+            rapport.append({**ligne, "action": "deja_charge", "version": existant["version"],
+                            "actif": bool(existant.get("actif"))})
+            continue
+
+        horodatage = _maintenant()
+        archives = [d for d in [_modele_actif(code, variante)] if d]
+        if variante == VARIANTE_PAR_DEFAUT:
+            archives += list(db[COLLECTION_MODELE].find({"code": code, "variante": None, "actif": True}))
+        version = _derniere_version(code, variante) + 1
+        fichier_id = _gridfs().put(contenu, filename=nom, mission_id=None, nature="modele_courrier", origine="depot")
+        nouveau_id = db[COLLECTION_MODELE].insert_one({
+            "code": code, "type_tiers": _MODELES[code]["type_tiers"], "variante": variante,
+            "version": version, "actif": True, "nom_fichier": nom, "fichier_id": fichier_id,
+            "champs": champs_du_modele(contenu), "paragraphes": paragraphes_du_modele(contenu),
+            "importe_par": IMPORTE_PAR_CHARGEMENT, "importe_le": horodatage, "mission_id": None,
+            "statut": STATUT_PROVISOIRE, "validation": None,
+            "origine": {"type": "depot", "chemin": f"api/src/modeles/courriers/{nom}"},
+            "empreinte": empreinte,
+        }).inserted_id
+        for doc in archives:
+            db[COLLECTION_MODELE].update_one({"_id": doc["_id"]}, {"$set": {
+                "actif": False, "remplace_par": nouveau_id, "remplace_le": horodatage}})
+        rapport.append({**ligne, "action": "charge", "version": version,
+                        "archives": [str(d["_id"]) for d in archives]})
+    return rapport

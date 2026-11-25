@@ -360,6 +360,11 @@ const champsReconnus = computed(() => Object.keys(etat.value?.champs_disponibles
             </table>
           </div>
           <span class="text-[13px] text-gray-500">Modèles versionnés. Modification réservée aux profils seniors et au-delà.</span>
+          <!-- TODO(décision) : variante CAC pour toutes les missions tant que le type de mission
+               (CAC / EC) n'existe pas — courriers_service.VARIANTE_PAR_DEFAUT. -->
+          <span v-if="etat.variante?.provisoire" class="self-start px-3 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">
+            Lettres {{ etat.variante.utilisee }} utilisées pour toutes les missions, en attendant le type de mission (CAC / EC)
+          </span>
         </section>
 
         <!-- 2 · Coordonnées : tiers retenus et leur état -->
@@ -519,7 +524,8 @@ const champsReconnus = computed(() => Object.keys(etat.value?.champs_disponibles
       <div v-if="modeleBibliotheque" class="flex flex-col gap-1.5 text-sm">
         <template v-if="modeleBibliotheque.actif">
           <span>
-            <strong>{{ modeleBibliotheque.code }} · {{ modeleBibliotheque.libelle }}</strong> — {{ modeleBibliotheque.actif.nom_fichier }},
+            <strong>{{ modeleBibliotheque.code }} · {{ modeleBibliotheque.libelle }}</strong> — {{ modeleBibliotheque.actif.nom_fichier }}
+            <template v-if="modeleBibliotheque.actif.origine === 'depot'">(lettre du cabinet, variante {{ modeleBibliotheque.actif.variante }})</template>,
             version {{ modeleBibliotheque.actif.version }}, importée par {{ modeleBibliotheque.actif.importe_par }}
             le {{ formatDateHeureFr(modeleBibliotheque.actif.importe_le) }} ·
             <a :href="urlFichierModele(missionId, modeleBibliotheque.actif._id)" class="font-semibold text-blue-ycube underline">Télécharger</a>

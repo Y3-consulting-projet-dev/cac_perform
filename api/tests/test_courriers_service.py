@@ -153,3 +153,97 @@ def test_paragraphes_pour_l_apercu():
     contenu = docx("<w:p><w:r><w:t>Objet : confirmation</w:t></w:r></w:p><w:p></w:p><w:p></w:p>"
                    "<w:p><w:r><w:t>Solde :</w:t></w:r><w:r><w:tab/><w:t>{{ solde }} &amp; plus</w:t></w:r></w:p><w:p></w:p>")
     assert courriers.paragraphes_du_modele(contenu) == ["Objet : confirmation", "", "Solde : {{ solde }} & plus"]
+
+
+# --- Modèles du cabinet : chargement en base (lot A, commit b48c555) -----------
+
+def _modele_test(base, code):
+    """Version importée avant le chargement : sans variante, comme le fichier de test réel."""
+    i = ObjectId()
+    base["db"]["CirModele"].insert_one({
+        "_id": i, "code": code, "type_tiers": "clients", "version": 1, "actif": True, "nom_fichier": "essai.docx",
+        "fichier_id": ObjectId(), "champs": [], "paragraphes": [], "importe_par": "Auditeur Test",
+        "importe_le": "2026-10-22T15:49:48+00:00", "mission_id": base["mission_id"], "statut": "valide",
+        "validation": {"par": "Auditeur Test", "commentaire": "Validation de test sans valeur"},
+    })
+    return str(i)
+
+
+def test_les_8_modeles_du_cabinet_sont_dans_le_depot():
+    assert len(courriers.MODELES_CABINET) == 8
+    assert {(c, v) for c, v, _ in courriers.MODELES_CABINET} == {
+        (c, v) for c in ("C1", "C2", "C3", "C5") for v in ("CAC", "EC")}
+    for _, _, nom in courriers.MODELES_CABINET:
+        assert (courriers.DOSSIER_MODELES_CABINET / nom).is_file()
+    assert courriers.VARIANTE_PAR_DEFAUT == "CAC"
+
+
+def test_chargement_des_modeles_du_cabinet_provisoires_dans_gridfs(base):
+    rapport = courriers.charger_modeles_cabinet()
+    assert [l["action"] for l in rapport] == ["charge"] * 8
+    docs = base["db"]["CirModele"].docs
+    assert len(docs) == 8 and len(base["stockage"].fichiers) == 8
+    for d in docs:
+        assert d["actif"] is True and d["statut"] == "provisoire" and d["validation"] is None
+        assert d["importe_par"] == "Chargement des modèles du cabinet" and d["mission_id"] is None
+        assert d["origine"] == {"type": "depot", "chemin": f"api/src/modeles/courriers/{d['nom_fichier']}"}
+        assert len(d["empreinte"]) == 64 and d["version"] == 1
+        assert base["stockage"].fichiers[d["fichier_id"]][1]["nature"] == "modele_courrier"
+    assert {d["variante"] for d in docs} == {"CAC", "EC"}
+    assert all(d["champs"] for d in docs)  # champs de fusion du lot A détectés
+
+
+def test_chargement_idempotent_aucun_doublon(base):
+    courriers.charger_modeles_cabinet()
+    rapport = courriers.charger_modeles_cabinet()
+    assert [l["action"] for l in rapport] == ["deja_charge"] * 8
+    assert len(base["db"]["CirModele"].docs) == 8 and len(base["stockage"].fichiers) == 8
+
+
+def test_seule_la_variante_cac_est_proposee_c4_reste_a_importer(base):
+    courriers.charger_modeles_cabinet()
+    etat = courriers.lire_courriers(base["mission_id"])
+    par_code = {m["code"]: m["actif"] for m in etat["modeles"]}
+    assert {c: (a or {}).get("nom_fichier") for c, a in par_code.items()} == {
+        "C1": "C1_clients_CAC.docx", "C2": "C2_fournisseurs_CAC.docx", "C3": "C3_avocats_CAC.docx",
+        "C4": None, "C5": "C5_banques_CAC.docx"}
+    assert par_code["C1"]["variante"] == "CAC" and par_code["C1"]["origine"] == "depot"
+    assert etat["variante"] == {"utilisee": "CAC", "provisoire": True}
+
+
+def test_fichier_de_test_marque_desactive_et_conserve(base):
+    test_c1 = _modele_test(base, "C1")
+    assert courriers.marquer_test([test_c1])[0]["action"] == "marque_test"
+    assert courriers.marquer_test([test_c1])[0]["action"] == "deja_marque_test"
+    rapport = courriers.charger_modeles_cabinet()
+    c1_cac = next(l for l in rapport if (l["code"], l["variante"]) == ("C1", "CAC"))
+    assert c1_cac["version"] == 2 and c1_cac["archives"] == []  # déjà inactif : pas archivé une seconde fois
+    ancien = next(d for d in base["db"]["CirModele"].docs if str(d["_id"]) == test_c1)
+    assert ancien["actif"] is False and ancien["test"] is True
+    assert ancien["validation"]["commentaire"] == "Validation de test sans valeur"  # historique conservé
+    actif = next(m for m in courriers.lire_courriers(base["mission_id"])["modeles"] if m["code"] == "C1")["actif"]
+    assert actif["nom_fichier"] == "C1_clients_CAC.docx" and actif["statut"] == "provisoire"
+
+
+def test_marquer_test_identifiant_inconnu_rien_ecrit(base):
+    test_c1 = _modele_test(base, "C1")
+    with pytest.raises(ValueError, match="Modèle introuvable"):
+        courriers.marquer_test([test_c1, str(ObjectId())])
+    assert not base["db"]["CirModele"].docs[0].get("test")
+
+
+def test_version_sans_variante_active_archivee_au_chargement(base):
+    ancien_c2 = _modele_test(base, "C2")
+    rapport = courriers.charger_modeles_cabinet()
+    c2_cac = next(l for l in rapport if (l["code"], l["variante"]) == ("C2", "CAC"))
+    assert c2_cac["archives"] == [ancien_c2]
+    ancien = next(d for d in base["db"]["CirModele"].docs if str(d["_id"]) == ancien_c2)
+    assert ancien["actif"] is False and not ancien.get("test")
+
+
+def test_import_manuel_apres_chargement_non_ecrase_par_une_relance(base):
+    courriers.charger_modeles_cabinet()
+    courriers.importer_modele(base["mission_id"], "C2", "c2_maison.docx", MODELE, "Auditeur Test")
+    courriers.charger_modeles_cabinet()
+    actif = next(m for m in courriers.lire_courriers(base["mission_id"])["modeles"] if m["code"] == "C2")["actif"]
+    assert (actif["nom_fichier"], actif["version"], actif["variante"]) == ("c2_maison.docx", 2, "CAC")

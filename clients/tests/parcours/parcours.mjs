@@ -301,6 +301,9 @@ async function parcours(navigateur, d) {
   // Circularisation, sous-lot b : courriers en quatre étapes (Modèle, Coordonnées, Aperçu, Génération).
   await etape(navigateur, 'Barre latérale : Courriers (étape Modèle)', () => cliquer(navigateur, 'Courriers'),
     { url: /step=courriers/, texte: 'Gérer les modèles', barre: true })
+  // Lettres du cabinet : variante CAC pour toutes les missions, TODO(décision) affiché (courriers_service.VARIANTE_PAR_DEFAUT).
+  await etape(navigateur, 'Courriers : variante CAC provisoire signalée', async () => {},
+    { url: /step=courriers/, texte: 'Lettres CAC utilisées pour toutes les missions', barre: true })
   await etape(navigateur, 'Courriers : « Gérer les modèles » ouvre la bibliothèque, fermée par Échap', async () => {
     await ouvrirFenetre('Gérer les modèles')
     await navigateur.evaluer(`(() => { if (!document.querySelector('[role=dialog]').innerText.includes('Importer un modèle Word')) throw new Error('import absent') })()`)
