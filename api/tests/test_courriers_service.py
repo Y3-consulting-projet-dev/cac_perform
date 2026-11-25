@@ -158,7 +158,7 @@ def test_paragraphes_pour_l_apercu():
 # --- Modèles du cabinet : chargement en base (lot A, commit b48c555) -----------
 
 def _modele_test(base, code):
-    """Version importée avant le chargement : sans variante, comme le fichier de test réel."""
+    """Version importée à l'écran avant le chargement, comme le fichier de test réel."""
     i = ObjectId()
     base["db"]["CirModele"].insert_one({
         "_id": i, "code": code, "type_tiers": "clients", "version": 1, "actif": True, "nom_fichier": "essai.docx",
@@ -169,46 +169,46 @@ def _modele_test(base, code):
     return str(i)
 
 
-def test_les_8_modeles_du_cabinet_sont_dans_le_depot():
-    assert len(courriers.MODELES_CABINET) == 8
-    assert {(c, v) for c, v, _ in courriers.MODELES_CABINET} == {
-        (c, v) for c in ("C1", "C2", "C3", "C5") for v in ("CAC", "EC")}
-    for _, _, nom in courriers.MODELES_CABINET:
+def test_les_4_lettres_cac_du_cabinet_sont_dans_le_depot():
+    assert [c for c, _ in courriers.MODELES_CABINET] == ["C1", "C2", "C3", "C5"]
+    for _, nom in courriers.MODELES_CABINET:
         assert (courriers.DOSSIER_MODELES_CABINET / nom).is_file()
-    assert courriers.VARIANTE_PAR_DEFAUT == "CAC"
+    # Lettres d'expertise comptable (EC) retirées : hors de CAC PERFORM.
+    assert not list(courriers.DOSSIER_MODELES_CABINET.glob("*_EC.docx"))
+    assert not hasattr(courriers, "VARIANTE_PAR_DEFAUT")
 
 
 def test_chargement_des_modeles_du_cabinet_provisoires_dans_gridfs(base):
     rapport = courriers.charger_modeles_cabinet()
-    assert [l["action"] for l in rapport] == ["charge"] * 8
+    assert [l["action"] for l in rapport] == ["charge"] * 4
     docs = base["db"]["CirModele"].docs
-    assert len(docs) == 8 and len(base["stockage"].fichiers) == 8
+    assert len(docs) == 4 and len(base["stockage"].fichiers) == 4
     for d in docs:
         assert d["actif"] is True and d["statut"] == "provisoire" and d["validation"] is None
         assert d["importe_par"] == "Chargement des modèles du cabinet" and d["mission_id"] is None
         assert d["origine"] == {"type": "depot", "chemin": f"api/src/modeles/courriers/{d['nom_fichier']}"}
         assert len(d["empreinte"]) == 64 and d["version"] == 1
         assert base["stockage"].fichiers[d["fichier_id"]][1]["nature"] == "modele_courrier"
-    assert {d["variante"] for d in docs} == {"CAC", "EC"}
+    assert all("variante" not in d for d in docs)
     assert all(d["champs"] for d in docs)  # champs de fusion du lot A détectés
 
 
 def test_chargement_idempotent_aucun_doublon(base):
     courriers.charger_modeles_cabinet()
     rapport = courriers.charger_modeles_cabinet()
-    assert [l["action"] for l in rapport] == ["deja_charge"] * 8
-    assert len(base["db"]["CirModele"].docs) == 8 and len(base["stockage"].fichiers) == 8
+    assert [l["action"] for l in rapport] == ["deja_charge"] * 4
+    assert len(base["db"]["CirModele"].docs) == 4 and len(base["stockage"].fichiers) == 4
 
 
-def test_seule_la_variante_cac_est_proposee_c4_reste_a_importer(base):
+def test_lettres_du_cabinet_proposees_c4_reste_a_importer(base):
     courriers.charger_modeles_cabinet()
     etat = courriers.lire_courriers(base["mission_id"])
     par_code = {m["code"]: m["actif"] for m in etat["modeles"]}
     assert {c: (a or {}).get("nom_fichier") for c, a in par_code.items()} == {
         "C1": "C1_clients_CAC.docx", "C2": "C2_fournisseurs_CAC.docx", "C3": "C3_avocats_CAC.docx",
         "C4": None, "C5": "C5_banques_CAC.docx"}
-    assert par_code["C1"]["variante"] == "CAC" and par_code["C1"]["origine"] == "depot"
-    assert etat["variante"] == {"utilisee": "CAC", "provisoire": True}
+    assert par_code["C1"]["origine"] == "depot"
+    assert "variante" not in etat and "variante" not in par_code["C1"]
 
 
 def test_fichier_de_test_marque_desactive_et_conserve(base):
@@ -216,7 +216,7 @@ def test_fichier_de_test_marque_desactive_et_conserve(base):
     assert courriers.marquer_test([test_c1])[0]["action"] == "marque_test"
     assert courriers.marquer_test([test_c1])[0]["action"] == "deja_marque_test"
     rapport = courriers.charger_modeles_cabinet()
-    c1_cac = next(l for l in rapport if (l["code"], l["variante"]) == ("C1", "CAC"))
+    c1_cac = next(l for l in rapport if l["code"] == "C1")
     assert c1_cac["version"] == 2 and c1_cac["archives"] == []  # déjà inactif : pas archivé une seconde fois
     ancien = next(d for d in base["db"]["CirModele"].docs if str(d["_id"]) == test_c1)
     assert ancien["actif"] is False and ancien["test"] is True
@@ -232,10 +232,10 @@ def test_marquer_test_identifiant_inconnu_rien_ecrit(base):
     assert not base["db"]["CirModele"].docs[0].get("test")
 
 
-def test_version_sans_variante_active_archivee_au_chargement(base):
+def test_version_active_importee_avant_archivee_au_chargement(base):
     ancien_c2 = _modele_test(base, "C2")
     rapport = courriers.charger_modeles_cabinet()
-    c2_cac = next(l for l in rapport if (l["code"], l["variante"]) == ("C2", "CAC"))
+    c2_cac = next(l for l in rapport if l["code"] == "C2")
     assert c2_cac["archives"] == [ancien_c2]
     ancien = next(d for d in base["db"]["CirModele"].docs if str(d["_id"]) == ancien_c2)
     assert ancien["actif"] is False and not ancien.get("test")
@@ -246,7 +246,7 @@ def test_import_manuel_apres_chargement_non_ecrase_par_une_relance(base):
     courriers.importer_modele(base["mission_id"], "C2", "c2_maison.docx", MODELE, "Auditeur Test")
     courriers.charger_modeles_cabinet()
     actif = next(m for m in courriers.lire_courriers(base["mission_id"])["modeles"] if m["code"] == "C2")["actif"]
-    assert (actif["nom_fichier"], actif["version"], actif["variante"]) == ("c2_maison.docx", 2, "CAC")
+    assert (actif["nom_fichier"], actif["version"]) == ("c2_maison.docx", 2)
 
 
 # --- Aperçu rendu par docxtpl : identique au Word généré (valeurs FICTIVES) -----
@@ -260,10 +260,10 @@ def _texte(paragraphes):
     return ["".join(m.get("texte") or m.get("valeur") or f"[{m['manquant']} manquant]" for m in p) for p in paragraphes]
 
 
-def test_apercu_identique_au_word_genere_pour_les_8_lettres():
+def test_apercu_identique_au_word_genere_pour_les_4_lettres():
     from src.services import generation_documents_service as gen
     from tests.test_modeles_cabinet import VALEURS
-    for _, _, nom in courriers.MODELES_CABINET:
+    for _, nom in courriers.MODELES_CABINET:
         modele = _modele_cabinet(nom)
         for provisoire in (False, True):
             attendu = gen.remplir(modele, VALEURS)

@@ -1,6 +1,7 @@
 """
-Charge en base les 8 lettres de circularisation du cabinet converties au
-lot A (api/src/modeles/courriers/, commit b48c555) : collection CirModele,
+Charge en base les 4 lettres de circularisation du cabinet (C1 Clients,
+C2 Fournisseurs, C3 Avocats, C5 Banques) converties au lot A
+(api/src/modeles/courriers/, commit b48c555) : collection CirModele,
 fichiers dans GridFS (cir_fichiers), comme un import à l'écran.
 
     Depuis api/ :
@@ -56,10 +57,9 @@ def main() -> int:
                 detail += ", active" if ligne["actif"] else ", inactive"
             if ligne.get("archives"):
                 detail += f", archive {', '.join(ligne['archives'])}"
-            print(f"{ligne['code']} {ligne['variante']:<3} · {ligne['nom_fichier']} : {LIBELLES[ligne['action']]} ({detail})")
+            print(f"{ligne['code']} · {ligne['nom_fichier']} : {LIBELLES[ligne['action']]} ({detail})")
         nb = sum(1 for l in rapport if l["action"] == "charge")
-        print(f"{nb} modèle(s) chargé(s), {len(rapport) - nb} déjà présent(s). "
-              f"Variante proposée à l'écran : {courriers.VARIANTE_PAR_DEFAUT} (provisoire, TODO(décision)).")
+        print(f"{nb} modèle(s) chargé(s), {len(rapport) - nb} déjà présent(s).")
     return 0
 
 

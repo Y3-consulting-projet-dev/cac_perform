@@ -25,16 +25,14 @@ RACINE = Path(__file__).resolve().parent.parent
 ORIGINAUX = RACINE / "docs" / "modeles_cabinet"
 COPIES = Path(__file__).resolve().parent / "src" / "modeles" / "courriers"
 
-# (fichier original, code du modèle, type de tiers, variante)
+# (fichier original, code du modèle, type de tiers). Lettres de commissariat
+# aux comptes (CAC) seulement : les lettres d'expertise comptable (EC) ont été
+# retirées, elles ne concernent pas CAC PERFORM.
 MODELES = (
-    ("Y3_Demande_confirmation_Clients_CAC_modele.docx", "C1", "clients", "CAC"),
-    ("Y3_Demande_confirmation_Clients_EC_modele.docx", "C1", "clients", "EC"),
-    ("Y3_Demande_confirmation_Fournisseurs_CAC_modele.docx", "C2", "fournisseurs", "CAC"),
-    ("Y3_Demande_confirmation_Fournisseurs_EC_modele.docx", "C2", "fournisseurs", "EC"),
-    ("Y3_Demande_confirmation_Avocats_CAC_modele.docx", "C3", "avocats", "CAC"),
-    ("Y3_Demande_confirmation_Avocats_EC_modele.docx", "C3", "avocats", "EC"),
-    ("Y3_Demande_confirmation_Banques_CAC_modele.docx", "C5", "banques", "CAC"),
-    ("Y3_Demande_confirmation_Banques_EC_modele.docx", "C5", "banques", "EC"),
+    ("Y3_Demande_confirmation_Clients_CAC_modele.docx", "C1", "clients"),
+    ("Y3_Demande_confirmation_Fournisseurs_CAC_modele.docx", "C2", "fournisseurs"),
+    ("Y3_Demande_confirmation_Avocats_CAC_modele.docx", "C3", "avocats"),
+    ("Y3_Demande_confirmation_Banques_CAC_modele.docx", "C5", "banques"),
 )
 
 # Remplacements valables pour toutes les lettres (texte -> balise).
@@ -46,8 +44,6 @@ COMMUNS = (
     (re.compile(r"Abidjan,\s*le\s*[….]+\s*"), "Abidjan, le {{ date_courrier }}"),
     (re.compile(r"\[date de clôture\]"), "{{ date_cloture }}"),
     (re.compile(r"\[N\]"), "{{ exercice }}"),
-    (re.compile(r"\[associé en charge de la mission\]"), "{{ associe_nom }}"),
-    (re.compile(r"\[e-mail de l[’']associé\]@ycubeac\.com"), "{{ associe_email }}"),
     (re.compile(r"\[e-mail du chef de mission\]@ycubeac\.com"), "{{ chef_mission_email }}"),
     (re.compile(r"^(\s*)Le Directeur [Gg]énéral\s*$"), r"\1Le {{ fonction_signataire }}"),
     (re.compile(r"^(\s*)Le Gérant\s*$"), r"\1Le {{ fonction_signataire }}"),
@@ -170,18 +166,19 @@ def convertir(original: Path, type_tiers: str) -> Document:
     return document
 
 
-def nom_copie(code: str, type_tiers: str, variante: str) -> str:
-    return f"{code}_{type_tiers}_{variante}.docx"
+def nom_copie(code: str, type_tiers: str) -> str:
+    # Suffixe « _CAC » conservé : nom des copies déjà chargées en base (CirModele.origine).
+    return f"{code}_{type_tiers}_CAC.docx"
 
 
 def main() -> int:
     COPIES.mkdir(parents=True, exist_ok=True)
-    for fichier, code, type_tiers, variante in MODELES:
+    for fichier, code, type_tiers in MODELES:
         source = ORIGINAUX / fichier
         if not source.is_file():
             print(f"ABSENT : {source}")
             return 1
-        cible = COPIES / nom_copie(code, type_tiers, variante)
+        cible = COPIES / nom_copie(code, type_tiers)
         convertir(source, type_tiers).save(str(cible))
         print(f"{fichier} -> {cible}")
     return 0
