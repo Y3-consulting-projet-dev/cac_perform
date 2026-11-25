@@ -302,6 +302,11 @@ def register_routes(app):
         """GET /api/v1/missions/<id>/courriers - Modèles, tiers retenus, état et valeurs de fusion"""
         return CourriersResource.lire(mission_id)
 
+    @mission_bp.route('/<mission_id>/courriers/apercu', methods=['GET'])
+    def apercu_courrier_cir(mission_id):
+        """GET /api/v1/missions/<id>/courriers/apercu?type_tiers=&numero= - Aperçu rendu par docxtpl (même moteur que la génération)"""
+        return CourriersResource.apercu(mission_id)
+
     @mission_bp.route('/<mission_id>/courriers/coordonnees', methods=['PUT'])
     def coordonnees_tiers_cir(mission_id):
         """PUT /api/v1/missions/<id>/courriers/coordonnees - Coordonnées d'un tiers (annuaire du client)"""

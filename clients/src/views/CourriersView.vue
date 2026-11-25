@@ -7,7 +7,7 @@
 // attente du choix des bibliothèques (PLAN §5). Aucun envoi réel : l'envoi est
 // enregistré dans Suivi des réponses. Le serveur reste juge des règles.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { lireCourriers, enregistrerCoordonnees, importerModele, validerModele, urlFichierModele } from '@/api/courriers.api'
+import { lireCourriers, lireApercu, enregistrerCoordonnees, importerModele, validerModele, urlFichierModele } from '@/api/courriers.api'
 import { useNotyf } from '@/composables/useNotyf'
 import { formatDateHeureFr } from '@/utils/formatDate'
 import FenetreCentree from '@/components/FenetreCentree.vue'
@@ -248,31 +248,25 @@ const ETATS = {
   coordonnees_manquantes: { libelle: 'Coordonnées manquantes', classe: 'bg-orange-100 text-orange-700' },
 }
 
-function formatValeur(nom, valeur) {
-  if (valeur === null || valeur === undefined || valeur === '') return null
-  if (nom === 'solde') {
-    const entier = Math.round(valeur)
-    const formate = new Intl.NumberFormat('fr-FR').format(Math.abs(entier))
-    return entier === 0 ? formate : `${formate} ${entier < 0 ? 'C' : 'D'}`
+// Aperçu : rendu par le serveur avec le même moteur que la génération (docxtpl :
+// conditions, boucles, mention « provisoire »), avec les valeurs de la génération.
+// Valeur fusionnée -> surlignée ; champ sans valeur -> « [champ manquant] » en orange.
+// Rechargé à chaque changement de tiers, de modèle ou de coordonnées.
+const apercu = ref(null)
+const apercuErreur = ref('')
+const cleApercu = computed(() => (etape.value === 2 && tiers.value && modeleDuTiers.value
+  ? [cleTiers(tiers.value), modeleDuTiers.value._id, modeleDuTiers.value.statut, JSON.stringify(tiers.value.coordonnees)].join('|')
+  : null))
+watch(cleApercu, async (cle) => {
+  apercuErreur.value = ''
+  if (!cle) { apercu.value = null; return }
+  try {
+    const resultat = await lireApercu(props.missionId, tiers.value.type_tiers, tiers.value.numero)
+    if (cle === cleApercu.value) apercu.value = resultat
+  } catch (e) {
+    if (cle === cleApercu.value) { apercu.value = null; apercuErreur.value = e.message }
   }
-  return String(valeur)
-}
-
-// Aperçu : chaque paragraphe du modèle découpé en texte et champs {{ … }} ;
-// champ connu et alimenté -> valeur surlignée ; sinon -> [champ] surligné en orange.
-const CHAMP_FUSION = /\{\{\s*([A-Za-z_][\w.]*)\s*\}\}/g
-function morceaux(paragraphe) {
-  const resultat = []
-  let dernier = 0
-  for (const m of paragraphe.matchAll(CHAMP_FUSION)) {
-    if (m.index > dernier) resultat.push({ texte: paragraphe.slice(dernier, m.index) })
-    const valeur = formatValeur(m[1], tiers.value?.valeurs?.[m[1]])
-    resultat.push(valeur === null ? { manquant: `[${m[1]}]` } : { valeur })
-    dernier = m.index + m[0].length
-  }
-  if (dernier < paragraphe.length) resultat.push({ texte: paragraphe.slice(dernier) })
-  return resultat
-}
+}, { immediate: true })
 
 onMounted(charger)
 
@@ -453,16 +447,23 @@ const champsReconnus = computed(() => Object.keys(etat.value?.champs_disponibles
               <h2 class="m-0 text-[15px] font-bold tracking-[0.3px] uppercase text-blue-ycube">Aperçu · {{ nomTiers(tiers) }}</h2>
               <span class="text-[13px] text-gray-500">Les champs fusionnés sont surlignés</span>
             </div>
-            <article v-if="modeleDuTiers?.paragraphes?.length"
-                     class="w-full border border-gray-200 rounded-lg px-6 py-8 @3xl:px-14 @3xl:py-12 flex flex-col gap-4 text-base leading-[1.7]">
-              <p v-for="(p, i) in modeleDuTiers.paragraphes" :key="i" class="m-0 whitespace-pre-line min-h-[1em]">
-                <template v-for="(m, j) in morceaux(p)" :key="j">
-                  <mark v-if="m.valeur" class="bg-blue-ycube/10 text-gray-800 px-1 rounded">{{ m.valeur }}</mark>
-                  <mark v-else-if="m.manquant" class="bg-orange-100 text-orange-700 px-1 rounded">{{ m.manquant }}</mark>
-                  <template v-else>{{ m.texte }}</template>
-                </template>
-              </p>
-            </article>
+            <p v-if="apercuErreur" class="m-0 px-4 py-3 rounded-[10px] bg-red-100 text-red-700 text-sm">{{ apercuErreur }}</p>
+            <template v-if="modeleDuTiers && apercu">
+              <article class="w-full border border-gray-200 rounded-lg px-6 py-8 @3xl:px-14 @3xl:py-12 flex flex-col gap-4 text-base leading-[1.7]">
+                <p v-for="(p, i) in apercu.paragraphes" :key="i" class="m-0 whitespace-pre-line min-h-[1em]">
+                  <template v-for="(m, j) in p" :key="j">
+                    <mark v-if="m.valeur !== undefined" class="bg-blue-ycube/10 text-gray-800 px-1 rounded">{{ m.valeur }}</mark>
+                    <mark v-else-if="m.manquant" class="bg-orange-100 text-orange-700 px-1 rounded">[{{ m.manquant }} manquant]</mark>
+                    <template v-else>{{ m.texte }}</template>
+                  </template>
+                </p>
+              </article>
+              <span v-if="apercu.champs_sans_valeur.length" class="text-[13px] text-orange-700">
+                Champs sans valeur : {{ apercu.champs_sans_valeur.join(', ') }}. La génération sera refusée tant qu'ils sont vides
+                (un champ retiré par une condition, comme la ville, compte aussi).
+              </span>
+            </template>
+            <div v-else-if="modeleDuTiers" class="text-sm text-gray-500">Aperçu en cours de préparation…</div>
             <div v-else class="border border-dashed border-gray-300 rounded-lg p-4 text-gray-500 text-sm">
               Importez le modèle {{ tiers.code_modele }} ({{ tiers.type_libelle.toLowerCase() }}) pour voir l'aperçu du courrier.
               <button type="button" class="font-semibold text-blue-ycube underline" @click="ouvrirModeles(tiers.code_modele)">Gérer les modèles</button>

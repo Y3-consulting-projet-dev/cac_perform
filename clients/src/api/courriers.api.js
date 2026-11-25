@@ -23,6 +23,18 @@ export async function lireCourriers(missionId) {
   }
 }
 
+// Aperçu de la lettre d'un tiers, rendu par le serveur avec le même moteur que la
+// génération (docxtpl) : paragraphes découpés en { texte } / { valeur } / { manquant }.
+export async function lireApercu(missionId, typeTiers, numero) {
+  try {
+    const { data } = await api.get(`${base(missionId)}/apercu`, { params: { type_tiers: typeTiers, numero } })
+    if (data?.success) return data.data
+    throw new Error(data?.error || "Erreur lors de l'aperçu du courrier")
+  } catch (error) {
+    throw new Error(messageErreur(error, "Erreur lors de l'aperçu du courrier"))
+  }
+}
+
 export async function enregistrerCoordonnees(missionId, typeTiers, numero, coordonnees, utilisateurId) {
   try {
     const { data } = await api.put(`${base(missionId)}/coordonnees`, {

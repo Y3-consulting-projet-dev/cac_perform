@@ -293,6 +293,54 @@ def lire_courriers(mission_id: str) -> Dict[str, Any]:
     }
 
 
+def apercu_courrier(mission_id: str, type_tiers: str, numero: str) -> Dict[str, Any]:
+    """
+    Aperçu de la lettre d'un tiers retenu, rendu par le MÊME moteur que la
+    génération (generation_documents_service.rendre_apercu : docxtpl,
+    conditions et boucles, mention « provisoire »), avec les valeurs de
+    fusion qui serviront à la génération. Paragraphes découpés en morceaux :
+    texte, valeur fusionnée, champ manquant.
+    """
+    from src.services import generation_documents_service as generation
+
+    mission = _mission(mission_id)
+    config = cir._type(type_tiers)
+    selection = cir._selection_active(mission_id, type_tiers)
+    courantes = cir.decisions_courantes((selection or {}).get("decisions") or [])
+    tiers = next((t for t in (selection or {}).get("population", {}).get("lignes", [])
+                  if t["numero"] == numero and courantes.get(numero, {}).get("retenu")), None)
+    if not tiers:
+        raise ValueError(f"Tiers {numero} non retenu dans la sélection {config['libelle'].lower()} de la mission.")
+    code = next(m["code"] for m in MODELES if m["type_tiers"] == type_tiers)
+    modele = _modele_actif(code)
+    if not modele:
+        raise ValueError(f"Modèle {code} à importer : aucun aperçu possible.")
+    coordonnees = _coordonnees(str(mission.get("id_client")), type_tiers, numero)
+    valeurs = valeurs_fusion(_entite(mission), tiers, coordonnees)
+    provisoire = statut_modele(modele) != STATUT_VALIDE
+    docx = generation.rendre_apercu(_gridfs().get(modele["fichier_id"]).read(), valeurs, provisoire)
+    paragraphes = [generation.segments(p) for p in paragraphes_du_modele(docx)]
+    manquants = []
+    for p in paragraphes:
+        for m in p:
+            if "manquant" in m and m["manquant"] not in manquants:
+                manquants.append(m["manquant"])
+    return {
+        "type_tiers": type_tiers, "numero": numero,
+        "modele": {"_id": str(modele["_id"]), "code": code, "version": modele["version"],
+                   "nom_fichier": modele["nom_fichier"], "variante": modele.get("variante"),
+                   "statut": statut_modele(modele)},
+        "provisoire": provisoire,
+        "paragraphes": paragraphes,
+        # Champs affichés « [champ manquant] » dans la lettre.
+        "champs_manquants": manquants,
+        # Champs du modèle sans valeur : generation_documents_service.produire
+        # refuse aujourd'hui la génération tant qu'il en reste, y compris un
+        # champ qu'une condition retire de la lettre (ex. tiers_ville).
+        "champs_sans_valeur": generation.champs_vides(modele["champs"], valeurs),
+    }
+
+
 # --- Actions ---------------------------------------------------------------------
 
 def enregistrer_coordonnees(mission_id: str, type_tiers: str, numero: str, donnees: Dict[str, Any],

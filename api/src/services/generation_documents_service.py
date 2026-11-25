@@ -16,6 +16,7 @@ Aucun envoi : ce service produit des fichiers, il n'en expédie aucun.
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -78,13 +79,17 @@ def champs_vides(champs: List[str], valeurs: Dict[str, Any]) -> List[str]:
     return [c for c in champs if valeurs.get(c) is None or str(valeurs.get(c)).strip() == ""]
 
 
-def remplir(modele: bytes, valeurs: Dict[str, Any]) -> bytes:
-    """Modèle Word rempli par docxtpl. ValueError si le modèle est illisible ou mal formé."""
+def remplir(modele: bytes, valeurs: Dict[str, Any], jinja_env=None) -> bytes:
+    """
+    Modèle Word rempli par docxtpl. ValueError si le modèle est illisible ou mal
+    formé. `jinja_env` : seulement pour l'aperçu (environnement_apercu) ; la
+    génération garde l'environnement par défaut de docxtpl.
+    """
     from docxtpl import DocxTemplate
     from jinja2 import TemplateError
     try:
         document = DocxTemplate(io.BytesIO(modele))
-        document.render(valeurs, autoescape=True)
+        document.render(valeurs, jinja_env, autoescape=True)
     except TemplateError as e:
         raise ValueError(f"Le modèle contient une balise mal formée : {e}.")
     except Exception as e:  # fichier qui n'est pas un .docx, XML corrompu
@@ -114,6 +119,71 @@ def _remplir_cibles_de_liens(docx: bytes, valeurs: Dict[str, Any]) -> bytes:
                 contenu = environnement.from_string(contenu.decode("utf-8")).render(valeurs).encode("utf-8")
             z.writestr(info, contenu)
     return sortie.getvalue()
+
+
+# --- Aperçu à l'écran : même rendu docxtpl que la génération ---------------------
+# Les valeurs fusionnées et les champs manquants sont entourés de caractères
+# d'usage privé (invisibles, jamais dans un modèle) pour être surlignés à
+# l'écran ; ils ne servent qu'à l'aperçu, jamais à un document généré.
+DEBUT_VALEUR, FIN_VALEUR = "", ""
+DEBUT_MANQUANT, FIN_MANQUANT = "", ""
+
+
+def environnement_apercu():
+    """
+    Environnement Jinja de l'aperçu : un champ sans valeur s'affiche
+    « [champ manquant] » (marqué) au lieu d'une chaîne vide, et reste FAUX dans
+    une condition `{%p if champ %}` — exactement comme dans le Word généré,
+    où la condition retire le paragraphe.
+    """
+    from jinja2 import Environment, Undefined
+
+    class ChampManquant(Undefined):
+        def __str__(self):
+            return f"{DEBUT_MANQUANT}{self._undefined_name}{FIN_MANQUANT}"
+
+    return Environment(autoescape=True, undefined=ChampManquant)
+
+
+def valeurs_marquees(valeurs: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Valeurs de l'aperçu : None ou texte vide -> absent (champ manquant) ; valeur
+    vraie -> entourée des marques, même texte que dans le Word généré ; valeur
+    fausse non vide (ex. 0) -> laissée telle quelle pour que les conditions
+    s'évaluent comme à la génération.
+    """
+    marquees = {}
+    for cle, valeur in valeurs.items():
+        if valeur is None or str(valeur).strip() == "":
+            continue
+        marquees[cle] = f"{DEBUT_VALEUR}{valeur}{FIN_VALEUR}" if valeur else valeur
+    return marquees
+
+
+def segments(texte: str) -> List[Dict[str, str]]:
+    """Découpe un paragraphe rendu en morceaux {texte} / {valeur} / {manquant: nom du champ}."""
+    resultat: List[Dict[str, str]] = []
+    motif = re.compile(f"{DEBUT_VALEUR}(.*?){FIN_VALEUR}|{DEBUT_MANQUANT}(.*?){FIN_MANQUANT}", re.S)
+    dernier = 0
+    for m in motif.finditer(texte):
+        if m.start() > dernier:
+            resultat.append({"texte": texte[dernier:m.start()]})
+        resultat.append({"valeur": m.group(1)} if m.group(1) is not None else {"manquant": m.group(2)})
+        dernier = m.end()
+    if dernier < len(texte):
+        resultat.append({"texte": texte[dernier:]})
+    return resultat
+
+
+def rendre_apercu(modele: bytes, valeurs: Dict[str, Any], provisoire: bool) -> bytes:
+    """
+    Word de l'aperçu : même remplissage que produire() (remplir, docxtpl :
+    conditions et boucles comprises), puis même mention « provisoire » si le
+    modèle n'est pas validé. Seules différences : marques autour des valeurs,
+    champ manquant affiché au lieu d'un refus.
+    """
+    docx = remplir(modele, valeurs_marquees(valeurs), environnement_apercu())
+    return ajouter_filigrane(docx) if provisoire else docx
 
 
 _NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

@@ -28,6 +28,11 @@ class CourriersResource:
         return _executer(lambda: courriers_service.lire_courriers(mission_id))
 
     @staticmethod
+    def apercu(mission_id):
+        return _executer(lambda: courriers_service.apercu_courrier(
+            mission_id, request.args.get("type_tiers", ""), request.args.get("numero", "")))
+
+    @staticmethod
     def enregistrer_coordonnees(mission_id):
         def action():
             corps = request.get_json(silent=True)

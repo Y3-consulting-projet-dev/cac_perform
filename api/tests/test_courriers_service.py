@@ -247,3 +247,68 @@ def test_import_manuel_apres_chargement_non_ecrase_par_une_relance(base):
     courriers.charger_modeles_cabinet()
     actif = next(m for m in courriers.lire_courriers(base["mission_id"])["modeles"] if m["code"] == "C2")["actif"]
     assert (actif["nom_fichier"], actif["version"], actif["variante"]) == ("c2_maison.docx", 2, "CAC")
+
+
+# --- Aperçu rendu par docxtpl : identique au Word généré (valeurs FICTIVES) -----
+
+def _modele_cabinet(nom):
+    return (courriers.DOSSIER_MODELES_CABINET / nom).read_bytes()
+
+
+def _texte(paragraphes):
+    """Texte de l'aperçu, marques retirées (valeur -> son texte, champ manquant -> « [champ manquant] »)."""
+    return ["".join(m.get("texte") or m.get("valeur") or f"[{m['manquant']} manquant]" for m in p) for p in paragraphes]
+
+
+def test_apercu_identique_au_word_genere_pour_les_8_lettres():
+    from src.services import generation_documents_service as gen
+    from tests.test_modeles_cabinet import VALEURS
+    for _, _, nom in courriers.MODELES_CABINET:
+        modele = _modele_cabinet(nom)
+        for provisoire in (False, True):
+            attendu = gen.remplir(modele, VALEURS)
+            attendu = gen.ajouter_filigrane(attendu) if provisoire else attendu
+            apercu = gen.rendre_apercu(modele, VALEURS, provisoire)
+            paragraphes = [gen.segments(p) for p in courriers.paragraphes_du_modele(apercu)]
+            assert _texte(paragraphes) == courriers.paragraphes_du_modele(attendu), nom
+            assert not any("manquant" in m for p in paragraphes for m in p), nom
+
+
+def test_apercu_conditions_comme_le_word_et_champ_manquant_signale():
+    from src.services import generation_documents_service as gen
+    from tests.test_modeles_cabinet import VALEURS
+    modele = _modele_cabinet("C2_fournisseurs_CAC.docx")
+    valeurs = {**VALEURS, "tiers_ville": None, "date_cloture": ""}
+    texte = _texte([gen.segments(p) for p in courriers.paragraphes_du_modele(gen.rendre_apercu(modele, valeurs, False))])
+    assert not any("{%" in p or "%}" in p for p in texte)  # balises de condition interprétées
+    assert not any(p.strip() == "[tiers_ville manquant]" for p in texte)  # condition fausse : ligne retirée, comme le Word
+    assert any("[date_cloture manquant]" in p for p in texte)  # champ affiché sans valeur : signalé
+    genere = courriers.paragraphes_du_modele(gen.remplir(modele, valeurs))
+    assert len(genere) == len(texte)  # mêmes paragraphes que le Word rempli avec les mêmes valeurs
+
+
+def test_segments_valeur_et_manquant():
+    from src.services import generation_documents_service as gen
+    texte = f"Le {gen.DEBUT_VALEUR}1 mars{gen.FIN_VALEUR}, réf. {gen.DEBUT_MANQUANT}reference_mission{gen.FIN_MANQUANT}."
+    assert gen.segments(texte) == [{"texte": "Le "}, {"valeur": "1 mars"}, {"texte": ", réf. "},
+                                   {"manquant": "reference_mission"}, {"texte": "."}]
+
+
+def test_apercu_courrier_d_un_tiers_retenu(base):
+    courriers.charger_modeles_cabinet()
+    m = base["mission_id"]
+    courriers.enregistrer_coordonnees(m, "fournisseurs", "4011A", {"adresse": "BP 1 Abidjan"}, "Auditeur Test")
+    apercu = courriers.apercu_courrier(m, "fournisseurs", "4011A")
+    assert apercu["modele"]["nom_fichier"] == "C2_fournisseurs_CAC.docx" and apercu["provisoire"] is True
+    texte = _texte(apercu["paragraphes"])
+    assert texte[0].startswith("MODÈLE PROVISOIRE")  # même mention que le Word généré
+    assert "FOURNISSEUR A," in texte and "BP 1 Abidjan" in texte
+    assert "date_courrier" in apercu["champs_manquants"] and "tiers_ville" not in apercu["champs_manquants"]
+    assert "tiers_ville" in apercu["champs_sans_valeur"]  # la génération le refuserait encore
+    with pytest.raises(ValueError, match="non retenu"):
+        courriers.apercu_courrier(m, "fournisseurs", "4011B")
+
+
+def test_apercu_sans_modele_actif(base):
+    with pytest.raises(ValueError, match="Modèle C2 à importer"):
+        courriers.apercu_courrier(base["mission_id"], "fournisseurs", "4011A")

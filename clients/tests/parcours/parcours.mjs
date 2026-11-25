@@ -330,6 +330,14 @@ async function parcours(navigateur, d) {
   }, { url: /step=courriers/, texte: '0 à compléter', barre: true })
   await etape(navigateur, 'Courriers : étape Aperçu (clic sur l’étape)', () => cliquer(navigateur, '3 · Aperçu'),
     { url: /step=courriers/, texte: 'Les champs fusionnés sont surlignés', barre: true })
+  // Aperçu rendu par le serveur (docxtpl, même moteur que la génération) : conditions interprétées, champ manquant signalé.
+  await etape(navigateur, 'Courriers : aperçu rendu par docxtpl (aucune balise brute, champ manquant signalé)', async () => {
+    await attendre(1500)
+    await navigateur.evaluer(`(() => { const a = document.querySelector('article');
+      if (!a) throw new Error('aperçu absent');
+      if (/\\{%|%\\}|\\{\\{|\\}\\}/.test(a.innerText)) throw new Error('balise brute dans l’aperçu');
+      if (!/\\[\\w+ manquant\\]/.test(a.innerText)) throw new Error('aucun champ manquant signalé'); })()`)
+  }, { url: /step=courriers/, texte: 'manquant]', barre: true })
   await etape(navigateur, 'Courriers : aperçu, sélecteur du tiers (recherche, Échap, choix au clavier)', async () => {
     await navigateur.evaluer(`document.querySelector('[aria-haspopup=listbox]').click()`)
     await attendre(400)
