@@ -5,7 +5,9 @@
 import axios from 'axios'
 import api from './index'
 
-const BASE_URL = 'http://localhost:5000/api/v1'
+import { API_V1 } from './adresses'
+
+const BASE_URL = API_V1
 const base = (missionId) => `/missions/${missionId}/suivi`
 
 function messageErreur(error, defaut) {

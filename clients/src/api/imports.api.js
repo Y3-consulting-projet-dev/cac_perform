@@ -10,7 +10,9 @@
 import axios from 'axios'
 import api from './index'
 
-const BASE_URL = 'http://localhost:5000/api/v1'
+import { API_V1 } from './adresses'
+
+const BASE_URL = API_V1
 
 // axios lève une exception sur un 4xx/5xx : on remonte le message du backend
 // ({ success: false, error }) plutôt que « Request failed with status code 400 ».

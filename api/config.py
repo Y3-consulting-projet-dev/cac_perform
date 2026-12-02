@@ -117,11 +117,43 @@ class TestingConfig(Config):
         logger.info("🧪 Configuration de test chargée")
 
 
+class ReseauTestConfig(Config):
+    """
+    Mode test sur le réseau local du cabinet (scripts/lancer_mode_test.ps1,
+    api/serveur_mode_test.py) : base séparée de données FICTIVES, client Vue
+    compilé servi par le même serveur que l'API, bandeau « Environnement de
+    test ». Jamais par défaut : seulement quand serveur_mode_test.py le
+    demande explicitement.
+
+    DEBUG désactivé : la console de débogage de Werkzeug permet d'exécuter du
+    code sur le poste, elle ne doit jamais être joignable depuis le réseau.
+    MongoDB reste sur localhost : la base n'est jamais exposée.
+    """
+
+    DEBUG = False
+    TESTING = False
+    ENV = 'test_reseau'
+    MODE_TEST = True
+
+    MONGO_HOST = "localhost"
+    MONGO_PORT = 27017
+    MONGO_DB_NAME = "cac_perform_recette"
+    # Base dont les utilisateurs autorisés sont recopiés (identité seulement,
+    # jamais le mot de passe) par api/donnees_mode_test.py, en lecture seule.
+    MONGO_DB_SOURCE_UTILISATEURS = "cac_perform"
+
+    @classmethod
+    def init_app(cls, app):
+        Config.init_app(app)
+        logger.info("🧪 Mode test sur le réseau local : base %s, données fictives", cls.MONGO_DB_NAME)
+
+
 # Dictionnaire des configurations disponibles
 config = {
     'development': DevelopmentConfig,
     'production': ProductionConfig,
     'testing': TestingConfig,
+    'test_reseau': ReseauTestConfig,
     'default': DevelopmentConfig
 }
 

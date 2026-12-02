@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { API_V1 } from '@/api/adresses'
 
 export async function uploadFile(
   annee_auditee,
@@ -52,7 +53,7 @@ export async function uploadFile(
 
   try {
     const response = await axios.post(
-      'http://localhost:5000/api/v1/missions/',
+      `${API_V1}/missions/`,
       formData,
       {
         headers: {

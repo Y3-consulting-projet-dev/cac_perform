@@ -107,6 +107,15 @@ Relevée sur le code réel de `ClientSpace.vue`, `ClientsView.vue`, `MissionsVie
 
 **Mise en page/défilement** : toute vue rendue par `pageLayout.vue` porte sa propre hauteur et son propre défilement à la racine — `h-full w-full overflow-y-auto` (jamais `h-screen`/`min-h-screen`, qui dépasse la hauteur réellement allouée dès que le `Header` est affiché, et rend le bas de l'écran inaccessible).
 
+## Mode test sur le réseau local
+
+Voir `docs/MODE_TEST_RESEAU.md`. Lancement : `scripts/lancer_mode_test.ps1` (configuration `test_reseau` de `config.py`, serveur waitress `api/serveur_mode_test.py`, données `api/donnees_mode_test.py`).
+- **Jamais par défaut** : `development` reste la configuration par défaut (`127.0.0.1:5000`, base `cac_perform`). Le mode test écoute sur `0.0.0.0:8080`, debug **désactivé** (la console de débogage Werkzeug ne doit jamais être joignable depuis le réseau). MongoDB reste sur localhost.
+- **Base `cac_perform_recette`** (séparée de `cac_perform`, et de `cac_perform_test` de `TestingConfig`) : données **fictives** uniquement (marqueur `donnees_fictives`). Les scripts refusent toute autre base.
+- **Comptes** : les utilisateurs de `cac_perform` sont recopiés en **lecture seule**, identité seulement : **jamais `mot_de_passe`**, `last_login`, `login_attempts`. Mot de passe de test commun généré au hasard, affiché une fois. Une personne retirée ou désactivée dans `cac_perform` est désactivée en test.
+- **Client** : compilé dans `clients/dist-test` (ignoré par git) avec `VITE_API_V1=/api/v1` et `VITE_API_BASE_URL=/cors`, servi par Flask (`api/src/utils/mode_test.py` : `/api/`, `/cors/`, `/health` jamais servis comme des pages). L'adresse `/api/v1` du client est définie à **un seul endroit** : `clients/src/api/adresses.js` (défaut inchangé : `http://localhost:5000/api/v1`). Ne plus écrire `localhost:5000` ailleurs dans le client.
+- **Bandeau** « Environnement de test – données fictives » : `Layouts/pageLayout.vue`, affiché si `GET /api/v1/environnement` renvoie `mode_test: true`.
+
 ## Test de parcours de l'interface
 
 **Après chaque lot qui touche au frontend, lancer le test de parcours** : `npm run test:parcours` depuis `clients/` (API Flask et Vite démarrés). Sous Windows, si `python` n'est pas dans le PATH : `PARCOURS_PYTHON=<chemin>/api/virtualenv/Scripts/python.exe`. Il clique sur les boutons de navigation principaux (liste des clients, fiche client, liste des missions, barre latérale, Fichiers complémentaires) et vérifie l'écran ouvert et l'absence d'erreur en console. Il crée puis supprime un client et une mission fictifs (`api/parcours_donnees_test.py`, marqueur `test_parcours`). Captures dans `clients/tests/parcours/captures/` (non commitées). Ajouter une étape au parcours pour tout nouveau bouton de navigation.

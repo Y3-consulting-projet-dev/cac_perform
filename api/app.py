@@ -77,7 +77,12 @@ def create_app(config_name=None):
     
     # Enregistrer toutes les routes
     register_routes(app)
-    
+
+    # Indicateur d'environnement ; en mode test seulement (config « test_reseau »),
+    # client Vue compilé servi à la même adresse que l'API (src/utils/mode_test.py).
+    from src.utils import mode_test
+    mode_test.enregistrer(app)
+
     # Afficher les routes disponibles en mode debug
     if app.debug:
         print_routes_info(app)
