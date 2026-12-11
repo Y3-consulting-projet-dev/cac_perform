@@ -123,11 +123,19 @@ def _solde_ligne_balance_generale(ligne: Dict[str, Any]) -> Optional[float]:
 
 def _solde_ligne_auxiliaire(ligne: Dict[str, Any]) -> Optional[float]:
     """
-    Même logique de repli que fichiers_complementaires_service._calculer_totaux,
-    mais ligne par ligne : paire solde_final_debit/credit si fournie, sinon
-    montant signé. TODO(spec: CAC-IPE-01) — convention de signe du repli
-    "montant unique" non confirmée.
+    Format standard à 5 colonnes : la colonne Solde, et elle seule (positif =
+    débiteur, négatif = créditeur ; définition du 11/12/2026). Un solde non
+    numérique reste None : la ligne est « non calculable », jamais comptée 0.
+
+    Fichiers déjà importés (anciens formats) : même logique de repli que
+    fichiers_complementaires_service._calculer_totaux, mais ligne par ligne :
+    paire solde_final_debit/credit si fournie, sinon montant signé.
+    TODO(spec: CAC-IPE-01) — convention de signe du repli "montant unique"
+    non confirmée.
     """
+    if "solde" in ligne:
+        solde = ligne.get("solde")
+        return solde if isinstance(solde, (int, float)) and not isinstance(solde, bool) else None
     if "solde_final_debit" in ligne and "solde_final_credit" in ligne:
         return (ligne.get("solde_final_debit") or 0) - (ligne.get("solde_final_credit") or 0)
     if "montant" in ligne:

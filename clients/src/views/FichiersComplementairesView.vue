@@ -180,7 +180,16 @@ const decisionsManquantes = computed(() => lignesAmbigues.value.filter((l) => !l
 const alertesAffichees = computed(() =>
   (importEnAttente.value?.verification?.alertes || []).filter((a) => a.code !== 'sous_total_ambigu'),
 )
-const LIBELLES_ALERTE = { type_incoherent: 'Type de fichier', exercice_incoherent: 'Exercice', desequilibre: 'Balance non équilibrée' }
+const LIBELLES_ALERTE = {
+  type_incoherent: 'Type de fichier',
+  exercice_incoherent: 'Exercice',
+  desequilibre: 'Balance non équilibrée',
+  lecture_par_position: 'Colonnes lues par position',
+  solde_non_numerique: 'Soldes non numériques',
+}
+// Format standard des balances auxiliaires (rappel sur les cartes ; même
+// définition que mapping_apercu_service.ENTETES_AUXILIAIRE_STANDARD).
+const FORMAT_STANDARD_AUXILIAIRE = 'N° de compte · Libellé · Mouvement débit · Mouvement crédit · Solde (positif = débiteur, négatif = créditeur)'
 const LIBELLES_PAIRE = { ouverture: "Solde d'ouverture", mouvements: 'Mouvements', solde_final: 'Solde final' }
 
 async function deciderSousTotal(numeroCompte, decision) {
@@ -216,7 +225,8 @@ async function onImporter(event, type) {
     }
     await enregistrerImport(fichier, type)
   } catch (e) {
-    notyf.trigger(e.message || "Erreur lors de l'import", 'error')
+    // Durée plus longue : le refus d'un format non reconnu rappelle les 5 colonnes attendues.
+    notyf.trigger(e.message || "Erreur lors de l'import", 'error', { duration: 12000 })
   } finally {
     if (!importEnAttente.value) importingType.value = null
   }
@@ -459,6 +469,9 @@ function back() {
         <div v-for="type in Object.keys(LIBELLES_TYPE)" :key="type"
           class="bg-white rounded-xl shadow p-4 flex flex-col gap-3">
           <h2 class="font-bold text-sm uppercase text-blue-ycube">{{ LIBELLES_TYPE[type] }}</h2>
+          <p v-if="type !== 'immobilisations'" class="text-xs text-gray-500">
+            Format attendu : {{ FORMAT_STANDARD_AUXILIAIRE }}.
+          </p>
 
           <div v-if="!fichiers[type] || fichiers[type].length === 0" class="text-xs text-gray-500 italic">
             Aucun fichier importé.
@@ -554,7 +567,27 @@ function back() {
           class="border-l-4 border-orange-500 bg-orange-50 rounded-lg p-3 text-sm text-gray-800"
         >
           <p class="font-semibold text-orange-700">{{ LIBELLES_ALERTE[alerte.code] || 'Alerte' }}</p>
-          <p>{{ alerte.message }}</p>
+          <p v-if="alerte.code === 'solde_non_numerique'">
+            {{ alerte.lignes.length }} ligne(s) ont un solde non numérique. Il n'est pas converti : ces comptes ne pourront
+            pas être rapprochés (IPE) tant que le fichier n'est pas corrigé.
+          </p>
+          <p v-else>{{ alerte.message }}</p>
+          <table v-if="alerte.lignes?.length" class="min-w-full text-xs mt-2 bg-white">
+            <thead class="bg-blue-ycube text-white text-left">
+              <tr class="h-8">
+                <th class="px-2 text-right">Ligne du fichier</th>
+                <th class="px-2">Compte</th>
+                <th class="px-2">Valeur lue</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="l in alerte.lignes" :key="l.ligne_excel" class="h-8 border-b">
+                <td class="px-2 text-right">{{ l.ligne_excel }}</td>
+                <td class="px-2">{{ l.numero_compte || '—' }}</td>
+                <td class="px-2">« {{ l.valeur_lue }} »</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
 
         <!-- Lignes en forme de sous-total qui ne correspondent pas à leurs comptes : choix de l'auditeur -->

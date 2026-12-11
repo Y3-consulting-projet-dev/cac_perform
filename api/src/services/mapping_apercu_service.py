@@ -82,6 +82,28 @@ ENTETES_IMMOBILISATIONS: Dict[str, Tuple[str, ...]] = {
     "valeur_nette": ("VALEUR_NETTE", "VALEUR_NETTE_COMPTABLE", "VNC"),
 }
 
+# Format standard des balances auxiliaires (clients et fournisseurs) : 5
+# colonnes, dans cet ordre. Solde dans une seule colonne : positif =
+# débiteur, négatif = créditeur. Pas de colonnes d'ouverture. Définition
+# transmise par la direction (11/12/2026). Intitulés acceptés pour chaque
+# champ, comparés sans majuscules, accents, espaces ni ponctuation
+# (_cle_comparaison) : « N° de compte » = « numero_compte » = « NUMERO COMPTE ».
+# Ne s'applique qu'aux balances auxiliaires : la balance générale et le
+# fichier des immobilisations ne passent jamais par cette détection.
+CHAMPS_AUXILIAIRE_STANDARD = ["numero_compte", "libelle_compte", "mouvement_debit", "mouvement_credit", "solde"]
+ENTETES_AUXILIAIRE_STANDARD: Dict[str, Tuple[str, ...]] = {
+    "numero_compte": ("N° compte", "N° de compte", "Numéro de compte", "Compte", "NUMERO_COMPTE"),
+    "libelle_compte": ("Libellé", "Intitulé", "LIBELLE_COMPTE"),
+    "mouvement_debit": ("Mouvement débit", "Débit", "Mvt débit"),
+    "mouvement_credit": ("Mouvement crédit", "Crédit", "Mvt crédit"),
+    "solde": ("Solde", "Solde final"),
+}
+LIBELLES_COLONNES_STANDARD = "N° de compte, Libellé, Mouvement débit, Mouvement crédit, Solde"
+MESSAGE_FORMAT_AUXILIAIRE_NON_RECONNU = (
+    "Format de balance auxiliaire non reconnu. Le fichier doit comporter 5 colonnes, dans cet ordre : "
+    f"{LIBELLES_COLONNES_STANDARD} (positif = débiteur, négatif = créditeur)."
+)
+
 # Champs lus comme nombre (le reste est conservé tel quel, en texte).
 CHAMPS_NUMERIQUES = {
     "debit_initial", "credit_initial", "debit_mvt", "credit_mvt", "debit_fin", "credit_fin",
@@ -93,6 +115,13 @@ CHAMPS_NUMERIQUES = {
     "valeur_brute", "amortissements_cumules", "valeur_nette",
 }
 
+# Champs numériques jamais convertis : une valeur non numérique (texte, ex.
+# « 1 234,50 » saisi comme texte) reste `None` et la valeur lue est gardée
+# dans `<champ>_valeur_lue`, pour l'alerte et la trace. Le Solde du format
+# standard alimente le rapprochement IPE : il ne doit jamais devenir 0 sans
+# que personne ne le voie.
+CHAMPS_SANS_CONVERSION = {"solde"}
+
 
 def _normaliser_entete(texte: Any) -> str:
     """MAJUSCULES, sans accents, espaces/tirets -> underscore (ex. 'Code entité' -> 'CODE_ENTITE')."""
@@ -100,6 +129,13 @@ def _normaliser_entete(texte: Any) -> str:
     texte = "".join(c for c in unicodedata.normalize("NFKD", texte) if not unicodedata.combining(c))
     texte = re.sub(r"[\s\-]+", "_", texte)
     return texte
+
+
+def _cle_comparaison(texte: Any) -> str:
+    """Intitulé réduit à ses lettres et chiffres, en majuscules, sans accents ('N° de compte' -> 'NDECOMPTE')."""
+    texte = str(texte or "").upper()
+    texte = "".join(c for c in unicodedata.normalize("NFKD", texte) if not unicodedata.combining(c))
+    return re.sub(r"[^A-Z0-9]", "", texte)
 
 
 def _choisir_feuille(workbook):
@@ -169,6 +205,100 @@ def _detecter_format_balance_auxiliaire_y3(colonnes_detectees: List[str]) -> Opt
     )
 
     return mapping if (a_identification and a_une_paire) else None
+
+
+def _detecter_format_auxiliaire_standard(colonnes_detectees: List[str]) -> Optional[Dict[str, int]]:
+    """
+    Reconnaît le format standard à 5 colonnes par le NOM des en-têtes, quel
+    que soit leur ordre. Renvoie {champ: index de colonne} si chacun des 5
+    champs correspond à exactement une colonne, sinon None (intitulé absent,
+    ou deux colonnes pour le même champ : ambigu).
+    """
+    cles = [_cle_comparaison(c) for c in colonnes_detectees]
+    positions: Dict[str, int] = {}
+    for champ in CHAMPS_AUXILIAIRE_STANDARD:
+        acceptes = {_cle_comparaison(nom) for nom in ENTETES_AUXILIAIRE_STANDARD[champ]}
+        trouvees = [i for i, cle in enumerate(cles) if cle in acceptes]
+        if len(trouvees) != 1:
+            return None
+        positions[champ] = trouvees[0]
+    return positions
+
+
+def analyser_format_auxiliaire(fichier) -> Dict[str, Any]:
+    """
+    Format d'une balance auxiliaire (clients ou fournisseurs), dans l'ordre :
+    1. format standard reconnu par les intitulés de ses 5 colonnes ;
+    2. format standard lu par position : exactement 5 colonnes, intitulés
+       non reconnus (alerte « lecture_par_position ») ;
+    3. ancien format « balance auxiliaire Y3 » (NUMERO_COMPTE, paires
+       débit/crédit), gardé pour ne pas casser les missions existantes ;
+    4. sinon `format` = None : l'appelant refuse le fichier avec
+       MESSAGE_FORMAT_AUXILIAIRE_NON_RECONNU.
+
+    Le format standard est lu par index de colonne (`positions`), jamais
+    par nom : deux colonnes de même intitulé ou un en-tête vide ne gênent pas.
+    Ne modifie rien en base.
+    """
+    apercu = generer_apercu_mapping(fichier)
+    if hasattr(fichier, "seek"):
+        fichier.seek(0)
+    colonnes = apercu["colonnes_detectees"]
+    commun = {
+        "colonnes_detectees": colonnes,
+        "feuille": apercu["feuille"],
+        "ligne_entete": apercu["ligne_entete"],
+        "alertes": [],
+        "informations": [],
+    }
+
+    positions = _detecter_format_auxiliaire_standard(colonnes)
+    lecture = "entetes"
+    if positions is None and len(colonnes) == len(CHAMPS_AUXILIAIRE_STANDARD):
+        positions = {champ: i for i, champ in enumerate(CHAMPS_AUXILIAIRE_STANDARD)}
+        lecture = "position"
+
+    if positions is not None:
+        ignorees = [c for i, c in enumerate(colonnes) if i not in positions.values()]
+        resultat = {
+            **commun,
+            "format": "auxiliaire_standard",
+            "lecture": lecture,
+            "mapping": {champ: colonnes[i] for champ, i in positions.items()},
+            "positions": positions,
+            "colonnes_ignorees": ignorees,
+        }
+        if lecture == "position":
+            resultat["alertes"].append({
+                "code": "lecture_par_position",
+                "message": (
+                    f"Intitulés de colonnes non reconnus ({', '.join(colonnes)}) : les 5 colonnes ont été lues "
+                    f"par position ({LIBELLES_COLONNES_STANDARD}). Vérifiez l'ordre des colonnes avant d'importer."
+                ),
+            })
+        else:
+            resultat["informations"].append("Format standard à 5 colonnes reconnu.")
+        if ignorees:
+            resultat["informations"].append(f"Colonnes ignorées : {', '.join(ignorees)}.")
+        return resultat
+
+    if apercu["format_propose"] == "balance_auxiliaire_detaillee":
+        return {
+            **commun,
+            "format": "balance_auxiliaire_detaillee",
+            "lecture": "entetes",
+            "mapping": apercu["mapping_propose"],
+            "positions": None,
+            "colonnes_ignorees": [],
+            "informations": ["Ancien format (balance auxiliaire Y3) reconnu."],
+        }
+
+    return {**commun, "format": None, "lecture": None, "mapping": {}, "positions": None, "colonnes_ignorees": []}
+
+
+def message_refus_format_auxiliaire(colonnes_detectees: List[str]) -> str:
+    lues = ", ".join(colonnes_detectees) if colonnes_detectees else "aucune"
+    return f"{MESSAGE_FORMAT_AUXILIAIRE_NON_RECONNU} Colonnes lues : {lues}."
 
 
 def _detecter_format_immobilisations(colonnes_detectees: List[str]) -> Optional[Dict[str, str]]:
@@ -252,7 +382,8 @@ def generer_apercu_mapping(fichier) -> Dict[str, Any]:
     }
 
 
-def lire_lignes_selon_mapping(fichier, mapping: Dict[str, str]) -> List[Dict[str, Any]]:
+def lire_lignes_selon_mapping(fichier, mapping: Dict[str, str],
+                              positions: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """
     Lit toutes les lignes de données d'un fichier Excel selon un mapping
     {champ_cible: nom_de_colonne_source} déjà résolu (proposé automatiquement,
@@ -271,6 +402,11 @@ def lire_lignes_selon_mapping(fichier, mapping: Dict[str, str]) -> List[Dict[str
     Retrouve la ligne d'en-tête réelle (voir _trouver_ligne_entete) : les
     lignes de titre/métadonnées avant l'en-tête ne sont jamais lues comme des
     données.
+
+    `positions` ({champ: index de colonne}, format standard des balances
+    auxiliaires) : lecture par index, prioritaire sur les noms du mapping.
+    Les champs de CHAMPS_SANS_CONVERSION ne sont jamais convertis : valeur
+    non numérique -> `None`, valeur lue gardée dans `<champ>_valeur_lue`.
     """
     workbook = openpyxl.load_workbook(fichier, data_only=True)
     sheet = _choisir_feuille(workbook)
@@ -280,9 +416,12 @@ def lire_lignes_selon_mapping(fichier, mapping: Dict[str, str]) -> List[Dict[str
               next(sheet.iter_rows(min_row=ligne_entete, max_row=ligne_entete, values_only=True), ())]
 
     index_par_champ: Dict[str, int] = {}
-    for champ, nom_colonne in mapping.items():
-        if nom_colonne in entete:
-            index_par_champ[champ] = entete.index(nom_colonne)
+    if positions is not None:
+        index_par_champ = dict(positions)
+    else:
+        for champ, nom_colonne in mapping.items():
+            if nom_colonne in entete:
+                index_par_champ[champ] = entete.index(nom_colonne)
 
     lignes: List[Dict[str, Any]] = []
     for decalage, row in enumerate(sheet.iter_rows(min_row=ligne_entete + 1, values_only=True)):
@@ -293,7 +432,14 @@ def lire_lignes_selon_mapping(fichier, mapping: Dict[str, str]) -> List[Dict[str
         ligne: Dict[str, Any] = {}
         for champ, index in index_par_champ.items():
             valeur = row[index] if index < len(row) else None
-            if champ in CHAMPS_NUMERIQUES:
+            if champ in CHAMPS_SANS_CONVERSION:
+                if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+                    ligne[champ] = float(valeur)
+                else:
+                    ligne[champ] = None
+                    if valeur is not None and str(valeur).strip():
+                        ligne[f"{champ}_valeur_lue"] = str(valeur).strip()
+            elif champ in CHAMPS_NUMERIQUES:
                 if valeur is None:
                     ligne[champ] = None
                 elif isinstance(valeur, (int, float)):

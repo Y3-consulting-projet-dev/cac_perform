@@ -253,3 +253,44 @@ def controler_bouclage_ligne(lignes_valides: List[Dict[str, Any]], tolerance: fl
         "nb_lignes_en_ecart": len(lignes_en_ecart),
         "lignes_en_ecart": lignes_en_ecart,
     }
+
+
+def controler_soldes_non_numeriques(lignes_valides: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Format standard des balances auxiliaires : lignes dont la colonne Solde
+    n'est pas un nombre (texte, cellule vide). Aucune conversion automatique
+    (mapping_apercu_service.CHAMPS_SANS_CONVERSION) : ces lignes gardent un
+    solde `None` et ne peuvent pas être rapprochées tant que le fichier n'est
+    pas corrigé. Non applicable aux autres formats (pas de colonne Solde).
+    """
+    if not lignes_valides or "solde" not in lignes_valides[0]:
+        return {"applicable": False, "nb": 0, "lignes": []}
+
+    lignes = [
+        {
+            "ligne_excel": l.get("_ligne_excel"),
+            "numero_compte": l.get("numero_compte"),
+            "valeur_lue": l.get("solde_valeur_lue") or "(cellule vide)",
+        }
+        for l in lignes_valides
+        if l.get("solde") is None
+    ]
+    return {"applicable": True, "nb": len(lignes), "lignes": lignes}
+
+
+def alerte_soldes_non_numeriques(controle: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Alerte affichée avant l'import (et relue dans le détail du fichier), ou None."""
+    if not controle.get("nb"):
+        return None
+    detail = " ; ".join(
+        f"ligne {l['ligne_excel']}, compte {l['numero_compte'] or '—'}, valeur lue « {l['valeur_lue']} »"
+        for l in controle["lignes"]
+    )
+    return {
+        "code": "solde_non_numerique",
+        "message": (
+            f"{controle['nb']} ligne(s) ont un solde non numérique. Il n'est pas converti : ces comptes ne "
+            f"pourront pas être rapprochés (IPE) tant que le fichier n'est pas corrigé. {detail}."
+        ),
+        "lignes": controle["lignes"],
+    }

@@ -73,6 +73,43 @@ export function controlesLisibles(detail) {
     })
   }
 
+  // Balances auxiliaires : format lu à l'import (standard à 5 colonnes par
+  // les intitulés ou par position, ancien format Y3).
+  const fl = cp.format_lecture
+  if (fl) {
+    const parPosition = fl.lecture === 'position'
+    const LIBELLES_FORMAT = {
+      auxiliaire_standard: parPosition
+        ? 'Format standard à 5 colonnes, lu par position'
+        : 'Format standard à 5 colonnes reconnu',
+      balance_auxiliaire_detaillee: 'Ancien format (balance auxiliaire Y3) reconnu',
+      mapping_fourni: 'Colonnes lues selon un mapping fourni',
+      mapping_memorise: 'Colonnes lues selon le mapping mémorisé du client',
+    }
+    const ignorees = fl.colonnes_ignorees || []
+    controles.push({
+      cle: 'format_lecture',
+      libelle: LIBELLES_FORMAT[fl.format] || 'Format du fichier',
+      statut: parPosition ? 'alerte' : 'ok',
+      aVerifier: parPosition
+        ? `Les intitulés de colonnes n'ont pas été reconnus (${listeCourte(fl.colonnes_detectees || [])}) : les colonnes ont été lues dans l'ordre N° de compte, Libellé, Mouvement débit, Mouvement crédit, Solde. Vérifiez cet ordre dans le fichier.`
+        : (ignorees.length ? `Colonnes ignorées : ${listeCourte(ignorees)}.` : ''),
+    })
+  }
+
+  const snn = cp.soldes_non_numeriques
+  if (snn?.applicable) {
+    const lignes = snn.lignes || []
+    controles.push({
+      cle: 'soldes_non_numeriques',
+      libelle: lignes.length ? 'Soldes non numériques' : 'Tous les soldes sont numériques',
+      statut: lignes.length ? 'alerte' : 'ok',
+      aVerifier: lignes.length
+        ? `${pluriel(lignes.length, 'ligne a', 'lignes ont')} un solde qui n'est pas un nombre ; il n'est pas converti et ces comptes ne peuvent pas être rapprochés (IPE) : ${listeCourte(lignes.map((l) => `ligne ${l.ligne_excel}, compte ${l.numero_compte || '—'}, valeur lue « ${l.valeur_lue} »`))}. Corrigez le fichier puis réimportez-le.`
+        : '',
+    })
+  }
+
   if (cp.doublons) {
     const doublons = cp.doublons.doublons || []
     controles.push({
@@ -249,5 +286,15 @@ export function colonnesComptes(detail) {
     },
     finale && { titre: 'Solde final', valeur: (l) => formatSens(l[`${finale}_debit`], l[`${finale}_credit`]), montant: true },
     a('montant') && { titre: 'Solde', valeur: (l) => formatSigne(l.montant), montant: true },
+    // Format standard à 5 colonnes : solde signé (positif = débiteur, négatif =
+    // créditeur). Un solde non numérique n'est pas converti : la valeur lue
+    // est affichée telle quelle, entre guillemets.
+    a('solde') && {
+      titre: 'Solde',
+      valeur: (l) => (l.solde === null || l.solde === undefined
+        ? (l.solde_valeur_lue ? `« ${l.solde_valeur_lue} »` : '—')
+        : formatSigne(l.solde)),
+      montant: true,
+    },
   ].filter(Boolean)
 }

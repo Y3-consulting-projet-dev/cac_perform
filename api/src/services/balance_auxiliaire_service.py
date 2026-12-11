@@ -38,24 +38,41 @@ CLES_IDENTIFIANTES_POSSIBLES = ("numero_compte", "numero_tiers", "numero")
 def _resoudre_mapping(fichier, id_client: str, logiciel_comptable: Optional[str],
                        mapping_force: Optional[Dict[str, str]]) -> Dict[str, Any]:
     """
-    Résout le mapping à utiliser, par ordre de priorité :
-    1. mapping explicitement fourni par l'appelant ;
-    2. mapping mémorisé pour (id_client, logiciel_comptable), s'il existe ;
-    3. mapping proposé automatiquement par l'aperçu (détection par nom
-       d'en-tête, voir mapping_apercu_service).
-    Renvoie aussi l'aperçu (colonnes détectées) pour trace/contrôles.
+    Résout la lecture du fichier, par ordre de priorité (décision du
+    11/12/2026) :
+    1. mapping explicitement fourni par l'appelant (choix délibéré) ;
+    2. format standard à 5 colonnes, par les intitulés puis par position
+       (mapping_apercu_service.analyser_format_auxiliaire) ;
+    3. mapping mémorisé pour (id_client, logiciel_comptable), s'il existe ;
+    4. ancien format « balance auxiliaire Y3 » reconnu par ses en-têtes ;
+    5. sinon : refus (ValueError), avec le rappel des 5 colonnes attendues.
+    Les autres formats (ex. 3 colonnes compte/libellé/montant) ne sont plus
+    acceptés pour un nouvel import ; les fichiers déjà importés ne changent pas.
     """
-    apercu = apercu_service.generer_apercu_mapping(fichier)
+    analyse = apercu_service.analyser_format_auxiliaire(fichier)
+    resolu = {
+        "mapping": analyse["mapping"],
+        "positions": None,
+        "format": analyse["format"],
+        "lecture": analyse["lecture"],
+        "analyse": analyse,
+    }
 
     if mapping_force:
-        return {"mapping": mapping_force, "apercu": apercu}
+        return {**resolu, "mapping": mapping_force, "format": "mapping_fourni", "lecture": "mapping_fourni"}
+
+    if analyse["format"] == "auxiliaire_standard":
+        return {**resolu, "positions": analyse["positions"]}
 
     if logiciel_comptable:
         memorise = mapping_memorise_service.recuperer_mapping(id_client, logiciel_comptable)
         if memorise and memorise.get("mapping"):
-            return {"mapping": memorise["mapping"], "apercu": apercu}
+            return {**resolu, "mapping": memorise["mapping"], "format": "mapping_memorise", "lecture": "mapping_memorise"}
 
-    return {"mapping": apercu["mapping_propose"], "apercu": apercu}
+    if analyse["format"] == "balance_auxiliaire_detaillee":
+        return resolu
+
+    raise ValueError(apercu_service.message_refus_format_auxiliaire(analyse["colonnes_detectees"]))
 
 
 def _cle_identifiante(lignes: List[Dict[str, Any]]) -> Optional[str]:
@@ -101,10 +118,14 @@ def importer_balance_auxiliaire(
     if not integrite["ok"]:
         raise ValueError("; ".join(integrite["erreurs"]) or "Fichier invalide")
 
+    if hasattr(fichier, "seek"):
+        fichier.seek(0)
     resolu = _resoudre_mapping(fichier, id_client, logiciel_comptable, mapping)
     mapping_utilise = resolu["mapping"]
+    if hasattr(fichier, "seek"):
+        fichier.seek(0)
 
-    lignes_brutes = apercu_service.lire_lignes_selon_mapping(fichier, mapping_utilise)
+    lignes_brutes = apercu_service.lire_lignes_selon_mapping(fichier, mapping_utilise, resolu["positions"])
     if not lignes_brutes:
         raise ValueError("Aucune ligne exploitable trouvée dans le fichier (vérifiez le mapping de colonnes)")
 
@@ -116,6 +137,14 @@ def importer_balance_auxiliaire(
     doublons = cp_service.controler_doublons(lignes_valides, cle=cle_identifiante) if cle_identifiante else {"ok": True, "doublons": []}
     bouclage_total = cp_service.controler_bouclage_total(lignes_valides, lignes_ecartees, cle_identifiante)
     bouclage_ligne = cp_service.controler_bouclage_ligne(lignes_valides)
+    soldes_non_numeriques = cp_service.controler_soldes_non_numeriques(lignes_valides)
+    format_lecture = {
+        "format": resolu["format"],
+        "lecture": resolu["lecture"],
+        "colonnes_detectees": resolu["analyse"]["colonnes_detectees"],
+        "colonnes_ignorees": resolu["analyse"]["colonnes_ignorees"] if resolu["positions"] else [],
+        "positions": resolu["positions"],
+    }
 
     # _ligne_excel est un champ technique de traçabilité (voir
     # mapping_apercu_service.lire_lignes_selon_mapping) : il ne fait pas
@@ -138,13 +167,15 @@ def importer_balance_auxiliaire(
         "version": version,
         "actif": True,
         "mapping_utilise": mapping_utilise,
-        "format_detecte": resolu["apercu"].get("format_propose"),
+        "format_detecte": resolu["format"],
         "controles_preliminaires": {
             "integrite": integrite,
+            "format_lecture": format_lecture,
             "doublons": doublons,
             "lignes_ecartees": {"nb": len(lignes_ecartees), "lignes": lignes_ecartees},
             "bouclage_total": bouclage_total,
             "bouclage_ligne": bouclage_ligne,
+            "soldes_non_numeriques": soldes_non_numeriques,
         },
     })
 
@@ -159,5 +190,7 @@ def importer_balance_auxiliaire(
         "version": version,
         "nb_lignes": len(lignes_stockees),
         "nb_lignes_ecartees": len(lignes_ecartees),
-        "format_detecte": resolu["apercu"].get("format_propose"),
+        "format_detecte": resolu["format"],
+        "lecture": resolu["lecture"],
+        "nb_soldes_non_numeriques": soldes_non_numeriques["nb"],
     }

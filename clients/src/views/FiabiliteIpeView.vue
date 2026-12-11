@@ -1246,7 +1246,8 @@ function back() {
                   </div>
                   <p v-if="module.derniere_evaluation.lignes_non_calculables?.length" class="m-0 text-sm text-orange-700">
                     {{ module.derniere_evaluation.lignes_non_calculables.length }}
-                    {{ estImmobilisations(module) ? 'bien(s) sans valeur brute exploitable' : 'ligne(s) auxiliaire(s) sans montant exploitable' }} (mapping incomplet).
+                    {{ estImmobilisations(module) ? 'bien(s) sans valeur brute exploitable (mapping incomplet)' : 'ligne(s) auxiliaire(s) sans montant exploitable (solde non numérique ou mapping incomplet)' }} :
+                    {{ module.derniere_evaluation.lignes_non_calculables.map((l) => l.numero || l.bien).filter(Boolean).join(', ') }}.
                   </p>
                 </template>
               </template>

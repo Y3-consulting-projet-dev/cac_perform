@@ -12,6 +12,11 @@ auxiliaire clients/fournisseurs, fichier des immobilisations) :
 Ces contrôles produisent des ALERTES, jamais un refus : l'utilisateur voit
 l'alerte et choisit d'annuler ou d'importer quand même (écran Fichiers
 complémentaires). Rien n'est écrit en base ici.
+
+Seule exception, pour les balances auxiliaires : un fichier qui n'est ni au
+format standard à 5 colonnes ni à l'ancien format Y3 est refusé (ValueError,
+même message qu'à l'import). Lecture par position et soldes non numériques :
+alertes.
 """
 import io
 import re
@@ -22,6 +27,7 @@ import openpyxl
 from bson import ObjectId
 from bson.errors import InvalidId
 
+from src.services import controle_preliminaire_service as cp_service
 from src.services import mapping_apercu_service as apercu_service
 from src.services.rapprochement_ipe_service import RACINES_COLLECTIFS
 from src.utils.database import get_database
@@ -46,6 +52,8 @@ FAMILLES_COMPTES = {
     "immobilisations": {"racines": ("2",), "libelle": "comptes d'immobilisations (2x)", "court": "d'immobilisation (2x)",
                         "fichier": "un fichier des immobilisations"},
 }
+
+TYPES_AUXILIAIRES = ("auxiliaire_client", "auxiliaire_fournisseur")
 
 # TODO(décision) : seuil à partir duquel la carte choisie est jugée
 # incohérente. Hypothèse de travail : alerte si moins de la moitié des
@@ -192,8 +200,26 @@ def verifier_fichier(fichier, type_fichier: str, annee_auditee: Optional[str]) -
         raise ValueError(f"Type de fichier inconnu : '{type_fichier}'")
 
     contenu = fichier.read()
-    apercu = apercu_service.generer_apercu_mapping(io.BytesIO(contenu))
-    lignes = apercu_service.lire_lignes_selon_mapping(io.BytesIO(contenu), apercu["mapping_propose"])
+    alertes_format: List[Dict[str, Any]] = []
+    informations_format: List[str] = []
+    if type_fichier in TYPES_AUXILIAIRES:
+        # Même lecture que l'import (balance_auxiliaire_service._resoudre_mapping,
+        # sans mapping fourni ni mémorisé : l'écran n'en envoie pas) : format
+        # standard à 5 colonnes, sinon ancien format Y3, sinon refus.
+        analyse = apercu_service.analyser_format_auxiliaire(io.BytesIO(contenu))
+        if analyse["format"] is None:
+            raise ValueError(apercu_service.message_refus_format_auxiliaire(analyse["colonnes_detectees"]))
+        lignes = apercu_service.lire_lignes_selon_mapping(io.BytesIO(contenu), analyse["mapping"], analyse["positions"])
+        alertes_format = list(analyse["alertes"])
+        informations_format = list(analyse["informations"])
+        lignes_avec_compte = [l for l in lignes if str(l.get("numero_compte") or "").strip()]
+        alerte_solde = cp_service.alerte_soldes_non_numeriques(
+            cp_service.controler_soldes_non_numeriques(lignes_avec_compte))
+        if alerte_solde:
+            alertes_format.append(alerte_solde)
+    else:
+        apercu = apercu_service.generer_apercu_mapping(io.BytesIO(contenu))
+        lignes = apercu_service.lire_lignes_selon_mapping(io.BytesIO(contenu), apercu["mapping_propose"])
     numeros = [l.get("numero_compte") or l.get("numero") or l.get("categorie") for l in lignes]
 
     type_ok = (controler_type(type_fichier, numeros) if type_fichier in FAMILLES_COMPTES
@@ -204,8 +230,8 @@ def verifier_fichier(fichier, type_fichier: str, annee_auditee: Optional[str]) -
     )
 
     return {
-        "alertes": [r["alerte"] for r in (type_ok, exercice) if r["alerte"]],
-        "informations": [r["information"] for r in (type_ok, exercice) if r["information"]],
+        "alertes": alertes_format + [r["alerte"] for r in (type_ok, exercice) if r["alerte"]],
+        "informations": informations_format + [r["information"] for r in (type_ok, exercice) if r["information"]],
         "repartition_comptes": type_ok["repartition_comptes"],
         "annees_detectees": exercice["annees_detectees"],
         "annee_auditee": annee_auditee,

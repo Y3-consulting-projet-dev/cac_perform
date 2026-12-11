@@ -10,3 +10,7 @@ test-cac-perform
 
 # Ne pas ignorer requirements.txt
 !requirements.txt
+
+# Fichiers d'exemple des tests : données FICTIVES uniquement, jamais un
+# fichier client réel (générés par tests/fixtures/generer_exemples_auxiliaire_standard.py)
+!tests/fixtures/*.xlsx

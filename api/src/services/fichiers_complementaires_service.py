@@ -199,6 +199,17 @@ def _calculer_totaux(lignes: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "debit": sum((l.get(champ_debit) or 0) for l in lignes),
                 "credit": sum((l.get(champ_credit) or 0) for l in lignes),
             }
+        if "solde" in premiere_ligne:
+            # Format standard à 5 colonnes : solde signé (positif = débiteur,
+            # négatif = créditeur), présenté en total des soldes débiteurs et
+            # total des soldes créditeurs. Aucun contrôle « solde = débit −
+            # crédit » (pas de colonnes d'ouverture). Soldes non numériques
+            # (None) non comptés : voir le contrôle soldes_non_numeriques.
+            soldes = [l.get("solde") for l in lignes if isinstance(l.get("solde"), (int, float))]
+            totaux["solde_final"] = {
+                "debit": sum(s for s in soldes if s > 0),
+                "credit": sum(-s for s in soldes if s < 0),
+            }
         return {"mode": "paires_debit_credit", "totaux": totaux}
 
     total_debit = sum(l.get("montant", 0) for l in lignes if (l.get("montant") or 0) >= 0)
